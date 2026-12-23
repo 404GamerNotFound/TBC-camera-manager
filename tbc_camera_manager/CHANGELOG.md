@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- Security: updated Pillow to 13 and the bundled pip to 26.3.1, which fix several known
+  vulnerabilities in image decoding and in packages pip brings along.
+- Fixed the Coral image no longer building because Google shut down its package repository. The same
+  Edge TPU runtime now comes from Google's release archive, pinned by checksum.
+
 ## 0.13.0 - "Timeline, live wall & privacy"
 - UI: rebuilt timeline with a fixed playhead: drag to scrub, scroll or pinch to zoom from 24 hours to
   5 minutes, hover for a preview image, jump between events, and change the playback speed. Playback

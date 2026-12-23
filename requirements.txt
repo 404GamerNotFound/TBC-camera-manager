@@ -27,7 +27,7 @@ packaging>=26.2
 # (GitHub issue #31). 2.2.x still ships the compatible wheel and satisfies
 # every other pinned package's numpy requirement here.
 numpy>=2.2.6,<2.3
-Pillow>=12.3.0,<13
+Pillow>=13.0.0,<14
 onnxruntime>=1.28.0,<2
 opencv-python-headless==5.0.0.93
 fast-alpr[onnx]==0.4.0

@@ -1,0 +1,4 @@
+[lint]
+# The rules TBC is checked against: the defaults up to ruff 0.15, named here because newer
+# ruff versions extend the defaults, which would fail CI on unchanged code.
+select = ["E4", "E7", "E9", "F"]

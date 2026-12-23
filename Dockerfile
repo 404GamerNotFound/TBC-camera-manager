@@ -64,6 +64,10 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
+# pip stays in the image because plugins may install their own requirements. The
+# base image's version bundles outdated copies of msgpack and urllib3.
+RUN pip install --no-cache-dir --upgrade "pip>=26.3.1"
+
 COPY --from=builder /install /usr/local
 COPY --from=builder /usr/local/bin/go2rtc /usr/local/bin/go2rtc
 
