@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0 - "Timeline, live wall & privacy"
+
+- Kept the Coral Home Assistant app in version lockstep with the standard
+  0.13.0 release, including the rebuilt timeline and live wall, low-resolution
+  streams for live tiles, encrypted stream addresses, the site map, counting
+  lines, and synchronized multi-camera playback.
+
 ## 0.12.0 - "Search, store & detect"
 
 - Kept the Coral Home Assistant app in version lockstep with the standard

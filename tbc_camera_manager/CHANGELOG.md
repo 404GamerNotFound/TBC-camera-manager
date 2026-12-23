@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 - "Timeline, live wall & privacy"
 - UI: rebuilt timeline with a fixed playhead: drag to scrub, scroll or pinch to zoom from 24 hours to
   5 minutes, hover for a preview image, jump between events, and change the playback speed. Playback
   continues across recordings, and switching the camera keeps the selected moment.
@@ -18,6 +18,7 @@
   now encrypted in the database like the passwords themselves. Existing entries are converted on the
   first start. Older versions cannot read them: back up the database before updating if you may want
   to go back.
+- Security: updated the MCP SDK to 1.30, which fixes CVE-2026-115563.
 - Performance: small live tiles use the camera's low-resolution stream when it has one; the enlarged
   camera and very large tiles switch to the full-quality stream without a gap. The low-resolution
   stream is detected through ONVIF at the next camera check, or entered in the camera's connection

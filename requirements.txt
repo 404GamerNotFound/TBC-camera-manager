@@ -1,7 +1,9 @@
 fastapi==0.141.1
 uvicorn[standard]==0.52.1
 starlette>=1.6.0,<1.7.0
-mcp==2.0.0
+# Stay on 1.x: 2.0 removed mcp.server.fastmcp, which app/tbc/mcp_server.py uses, so
+# the app would not start at all.
+mcp>=1.30.0,<2
 jinja2==3.1.6
 Markdown>=3.10.3,<4
 python-multipart==0.0.32
@@ -24,7 +26,7 @@ packaging>=26.2
 # built with baseline optimizations: (X86_V2) but your machine doesn't support"
 # (GitHub issue #31). 2.2.x still ships the compatible wheel and satisfies
 # every other pinned package's numpy requirement here.
-numpy>=2.5.2,<2.6
+numpy>=2.2.6,<2.3
 Pillow>=12.3.0,<13
 onnxruntime>=1.28.0,<2
 opencv-python-headless==5.0.0.93
