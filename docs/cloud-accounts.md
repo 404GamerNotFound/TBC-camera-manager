@@ -298,6 +298,6 @@ which can be started through **Run tests** in the web interface. See
 
 ## Security
 
-Cloud credentials, like camera credentials, are stored unencrypted in the TBC database. A
-cloud plugin contains executable Python code and has the same privileges as the TBC process.
+Cloud credentials, like camera credentials and stream addresses, are stored encrypted in the TBC
+database. A cloud plugin contains executable Python code and has the same privileges as the TBC process.
 Import plugins only from trusted sources.

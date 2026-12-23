@@ -26,6 +26,7 @@ from fastapi import APIRouter
 
 from ..main import (
     LIVE_MANAGER,
+    SUBSTREAM_SUFFIX,
     SETTINGS,
     _current_user,
     _is_logged_in,
@@ -37,6 +38,8 @@ from ..main import (
     _require_camera_access,
     _require_live_key_access,
     _sd_card_recording_payload,
+    _live_tile_key,
+    _keep_live_items_running,
     _start_live_item,
     _start_live_items_limited,
 )
@@ -54,27 +57,27 @@ async def camera_detections_api(request: Request, camera_id: int):
         return JSONResponse({"error": "not found"}, status_code=status.HTTP_404_NOT_FOUND)
     return {"camera_id": camera_id, "detections": database.list_detections(SETTINGS.database_path, camera_id)}
 
-@router.get("/api/cameras/{camera_id}/detections/live")
-async def camera_live_detections(request: Request, camera_id: int):
-    guard = _require_camera_access(request, camera_id)
-    if guard:
-        return JSONResponse({"error": "forbidden"}, status_code=status.HTTP_403_FORBIDDEN)
-    detections = database.list_detections(SETTINGS.database_path, camera_id)
-    boxes: list[dict[str, Any]] = []
-    for detection in detections:
-        if detection.get("source") != "local_ai" or not detection.get("active"):
-            continue
-        raw_value = detection.get("raw_value")
-        if not raw_value:
-            continue
+@router.get("/api/live/detections")
+async def live_detections_api(request: Request, camera_ids: str = Query("")):
+    """Boxes of the local AI's active detections, for all cameras on a page at once."""
+    if not _is_logged_in(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=status.HTTP_401_UNAUTHORIZED)
+    user = _current_user(request)
+    allowed = [
+        camera_id
+        for camera_id in sorted({int(value) for value in camera_ids.split(",") if value.isdecimal()})
+        if database.user_can_access_camera(SETTINGS.database_path, int(user["id"]), str(user["role"]), camera_id)
+    ]
+    boxes: dict[int, list[dict[str, Any]]] = {camera_id: [] for camera_id in allowed}
+    for detection in database.list_active_local_detections(SETTINGS.database_path, allowed):
         try:
-            payload = json.loads(raw_value)
+            payload = json.loads(detection["raw_value"])
         except (TypeError, ValueError):
             continue
-        box = payload.get("box")
+        box = payload.get("box") if isinstance(payload, dict) else None
         if not isinstance(box, list) or len(box) != 4:
             continue
-        boxes.append(
+        boxes[int(detection["camera_id"])].append(
             {
                 "key": detection["detection_key"],
                 "label": detection["label"],
@@ -82,7 +85,7 @@ async def camera_live_detections(request: Request, camera_id: int):
                 "box": box,
             }
         )
-    return {"ok": True, "detections": boxes}
+    return {"cameras": boxes}
 
 @router.get("/api/sd-card/recordings")
 async def sd_card_recordings_api(
@@ -170,11 +173,17 @@ async def update_live_layout_item(request: Request):
     return {"ok": True}
 
 @router.get("/api/live/status")
-async def live_status_api(request: Request):
+async def live_status_api(request: Request, watching: bool = Query(False), full: str = Query("")):
+    """`watching=1` comes from an open live wall. It keeps the streams running (tiles
+    using WebRTC never request the HLS files) and restarts those stopped as unused.
+    `full` lists the tiles it shows large, which need the main stream as well."""
     if not _is_logged_in(request):
         return JSONResponse({"error": "unauthorized"}, status_code=status.HTTP_401_UNAUTHORIZED)
     user = _current_user(request)
-    return {"items": [_live_item_payload(request, item) for item in _live_items_for_user(user)]}
+    items = _live_items_for_user(user)
+    if watching:
+        await _keep_live_items_running(items, set(full.split(",")))
+    return {"items": [_live_item_payload(request, item) for item in items]}
 
 @router.post("/api/live/start-all")
 async def start_all_live_api(request: Request):
@@ -182,7 +191,7 @@ async def start_all_live_api(request: Request):
         return JSONResponse({"error": "unauthorized"}, status_code=status.HTTP_401_UNAUTHORIZED)
     user = _current_user(request)
     items = _live_items_for_user(user)
-    await _start_live_items_limited(items)
+    await _start_live_items_limited([(item, _live_tile_key(item)) for item in items])
     return {"items": [_live_item_payload(request, item) for item in items]}
 
 @router.post("/api/live/{live_key}/start")
@@ -194,7 +203,7 @@ async def start_live_key_api(request: Request, live_key: str):
     item = _live_item_for_key(user, live_key)
     if item is None:
         return JSONResponse({"error": "not found"}, status_code=status.HTTP_404_NOT_FOUND)
-    _start_live_item(item)
+    _start_live_item(item, live_key)
     return {"item": _live_item_payload(request, item)}
 
 @router.post("/api/live/{live_key}/stop")
@@ -203,6 +212,7 @@ async def stop_live_key_api(request: Request, live_key: str):
     if guard:
         return JSONResponse({"error": "forbidden"}, status_code=status.HTTP_403_FORBIDDEN)
     LIVE_MANAGER.stop(live_key)
+    LIVE_MANAGER.stop(live_key + SUBSTREAM_SUFFIX)
     user = _current_user(request)
     item = _live_item_for_key(user, live_key)
     return {"item": _live_item_payload(request, item) if item else {"key": live_key, "status": "stopped"}}

@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Все камеры",
   "live.enlarge": "Увеличить камеру",
   "live.saved_layout": "Сохранённая раскладка",
-  "live.saved_layout_short": "Стандарт"
+  "live.saved_layout_short": "Стандарт",
+  "camera.substream_url": "URL дополнительного потока для плиток (необязательно)",
+  "camera.substream_detected": "Определён автоматически:",
+  "camera.substream_hint": "Небольшие плитки используют этот поток с более низким разрешением. Увеличенное изображение и записи сохраняют полное качество.",
+  "camera.remove_substream_url": "Удалить URL дополнительного потока"
 }

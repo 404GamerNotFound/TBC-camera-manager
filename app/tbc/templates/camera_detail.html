@@ -438,6 +438,24 @@
       </label>
       {% endif %}
       {% endif %}
+      {% if 'live' in module_capabilities and channels | length <= 1 %}
+      <label class="span-2">
+        <span data-i18n="camera.substream_url">Substream URL for live tiles (optional)</span>
+        <input name="manual_substream_uri" type="password" autocomplete="off" placeholder="leave blank = unchanged" data-i18n-placeholder="camera.leave_blank_unchanged">
+        {% if camera.manual_substream_uri %}
+        <small><span data-i18n="camera.current">Current:</span> <code>{{ camera.manual_substream_uri | redact_rtsp_credentials }}</code></small>
+        {% elif camera.substream_uri %}
+        <small><span data-i18n="camera.substream_detected">Detected automatically:</span> <code>{{ camera.substream_uri | redact_rtsp_credentials }}</code></small>
+        {% endif %}
+        <small data-i18n="camera.substream_hint">Small live tiles use this lower-resolution stream. The enlarged picture and recordings keep the full quality.</small>
+      </label>
+      {% if camera.manual_substream_uri %}
+      <label class="check-row span-2">
+        <input name="clear_manual_substream_uri" type="checkbox">
+        <span data-i18n="camera.remove_substream_url">Remove substream URL</span>
+      </label>
+      {% endif %}
+      {% endif %}
       <label {% if camera_module and camera_module.requires_manual_stream_uri %}hidden{% endif %}>
         <span data-i18n="camera.new_password">New password</span>
         <input name="password" type="password" autocomplete="new-password" placeholder="leave blank = unchanged" data-i18n-placeholder="camera.leave_blank_unchanged">

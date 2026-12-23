@@ -42,6 +42,7 @@
   const latestItems = new Map();
   let pollTimer = null;
   let focusedKey = null;
+  let suspended = false;
 
   // --- WebRTC (go2rtc) transport preference --------------------------------
   // The admin-side toggle (live.html's layout form) only decides whether
@@ -92,11 +93,40 @@
     return t("live.waiting");
   };
 
+  // --- Picture quality -------------------------------------------------------
+  // Tiles show the camera's low-resolution stream if it has one (item.tile). The full stream is
+  // only requested for the enlarged camera and for tiles about as large as that.
+  const FULL_QUALITY_MIN_WIDTH = 700;
+
+  const wantsFullQuality = (card) =>
+    focusedKey ? card.dataset.liveKey === focusedKey : !card.hidden && card.clientWidth >= FULL_QUALITY_MIN_WIDTH;
+
+  const fullQualityMissing = (item) =>
+    item.tile.stream_key !== item.stream_key && item.status !== "running" && wantsFullQuality(byKey.get(item.key));
+
+  // The item with the stream its tile should show now. Until the full stream runs, the small one
+  // stays on screen.
+  const shownStream = (item) => {
+    const card = byKey.get(item.key);
+    const full = card && item.status === "running" && (wantsFullQuality(card) || item.tile.status !== "running");
+    return full ? item : { ...item, ...item.tile };
+  };
+
+  const endPlayer = (container, slot) => {
+    const player = container[slot];
+    if (!player) return null;
+    container[slot] = null;
+    player.destroy();
+    // Browsers playing HLS themselves would go on loading, which keeps the stream alive.
+    player.video.pause();
+    player.video.removeAttribute("src");
+    player.video.load();
+    return player;
+  };
+
   const destroyPlayer = (container) => {
-    if (container._tbcPlayer) {
-      container._tbcPlayer.destroy();
-      container._tbcPlayer = null;
-    }
+    endPlayer(container, "_tbcNext");
+    endPlayer(container, "_tbcPlayer");
   };
 
   const ensurePlaceholder = (container, status) => {
@@ -116,7 +146,7 @@
   // Builds the TBCPlayer options for a live item, including the WebRTC
   // connect-timeout/drop fallback wiring when the chosen transport is
   // "webrtc".
-  const makeLiveOptions = (item, cameraId, channel, canControl, onFallback) => {
+  const makeLiveOptions = (item, cameraId, channel, canControl, isShown, onFallback) => {
     const transport = getPreferredTransport(item);
     const src = transport === "webrtc" ? item.webrtc_offer_url : item.playlist_url;
     const options = {
@@ -135,7 +165,8 @@
           window.clearTimeout(timeoutId);
           timeoutId = null;
         }
-        if (webrtcFallback.has(item.key)) return;
+        // Replaced in the meantime, e.g. by the stream of another quality.
+        if (!isShown() || webrtcFallback.has(item.key)) return;
         webrtcFallback.add(item.key);
         onFallback();
       };
@@ -172,16 +203,26 @@
   const ensureVideo = (container, item) => {
     const transport = getPreferredTransport(item);
     const src = transport === "webrtc" ? item.webrtc_offer_url : item.playlist_url;
-    const current = container.querySelector("video");
-    if (current && current.dataset.tbcSrc === src && current.dataset.tbcTransport === transport) {
-      updateTransportSwitch(container.closest("[data-live-card]"), item);
-      return;
+    const card = container.closest("[data-live-card]");
+    const shows = (player) => player?.video.dataset.tbcSrc === src && player.video.dataset.tbcTransport === transport;
+    const removeLayer = (slot) => endPlayer(container, slot)?.shell.parentElement.remove();
+    updateTransportSwitch(card, item);
+    if (shows(container._tbcNext)) return;
+    removeLayer("_tbcNext");
+    if (shows(container._tbcPlayer)) return;
+
+    // A picture that is already playing stays until the new stream shows its first one.
+    const playing = container._tbcPlayer?.video.readyState >= 2;
+    if (!playing) {
+      destroyPlayer(container);
+      container.innerHTML = "";
     }
-    destroyPlayer(container);
-    container.innerHTML = "";
+    const layer = document.createElement("div");
+    layer.className = "live-layer";
     const video = document.createElement("video");
     video.className = "live-video";
-    container.append(video);
+    layer.append(video);
+    container.append(layer);
     const cameraId = container.dataset.cameraId;
     const canControl = container.dataset.canControl === "1" && !!item.ptz_supported;
     const options = makeLiveOptions(
@@ -189,10 +230,37 @@
       cameraId,
       Number(container.dataset.controlChannel || 0),
       canControl,
-      () => ensureVideo(container, item)
+      () => container.contains(video),
+      () => {
+        const latest = latestItems.get(item.key);
+        if (latest) renderItem(latest);
+      }
     );
-    container._tbcPlayer = new window.TBCPlayer(video, options);
-    updateTransportSwitch(container.closest("[data-live-card]"), item);
+    const player = new window.TBCPlayer(video, options);
+    if (!playing) {
+      container._tbcPlayer = player;
+      return;
+    }
+    container._tbcNext = player;
+    layer.classList.add("is-loading");
+    const swap = () => {
+      if (container._tbcNext !== player) return;
+      if (container.contains(document.fullscreenElement)) {
+        // Removing the old player now would throw the viewer out of full screen.
+        document.addEventListener("fullscreenchange", swap, { once: true });
+        return;
+      }
+      const old = container._tbcPlayer?.video;
+      if (old && !old.muted) {
+        video.volume = old.volume;
+        video.muted = false;
+      }
+      container._tbcNext = null;
+      removeLayer("_tbcPlayer");
+      container._tbcPlayer = player;
+      layer.classList.remove("is-loading");
+    };
+    video.addEventListener("playing", swap, { once: true });
   };
 
   // Without a manual restart button on the wall, a camera that once
@@ -204,17 +272,19 @@
 
   const maybeAutoRetry = (item) => {
     if (item.status !== "failed") return;
-    const last = lastAutoRetry.get(item.key) || 0;
+    const last = lastAutoRetry.get(item.stream_key) || 0;
     const now = Date.now();
     if (now - last < AUTO_RETRY_COOLDOWN_MS) return;
-    lastAutoRetry.set(item.key, now);
-    startLiveItem(item.key).catch(() => {});
+    lastAutoRetry.set(item.stream_key, now);
+    startLiveItem(item.stream_key).catch(() => {});
   };
 
-  const renderItem = (item) => {
-    latestItems.set(item.key, item);
-    const card = byKey.get(item.key);
+  const renderItem = (latest) => {
+    if (suspended) return;
+    latestItems.set(latest.key, latest);
+    const card = byKey.get(latest.key);
     if (!card) return;
+    const item = shownStream(latest);
     card.dataset.liveState = item.status;
     const pill = card.querySelector("[data-live-status]");
     const message = card.querySelector("[data-live-message]");
@@ -250,7 +320,7 @@
 
   const renderItems = (items) => {
     items.forEach(renderItem);
-    setSummary(items);
+    setSummary(items.map(shownStream));
   };
 
   // The Home Assistant Supervisor strips the ingress prefix before forwarding
@@ -288,7 +358,8 @@
   };
 
   const refresh = async () => {
-    const data = await fetchJson("/api/live/status");
+    const full = cards.filter(wantsFullQuality).map((card) => encodeURIComponent(card.dataset.liveKey));
+    const data = await fetchJson(`/api/live/status?watching=1&full=${full.join(",")}`);
     renderItems(data.items || []);
     return data.items || [];
   };
@@ -301,8 +372,13 @@
   let pollFailures = 0;
 
   const schedulePolling = () => {
-    window.clearInterval(pollTimer);
-    pollTimer = window.setInterval(() => {
+    window.clearTimeout(pollTimer);
+    if (suspended) return;
+    // Look more often while a stream is about to appear.
+    const starting = [...latestItems.values()].some(
+      (item) => shownStream(item).status === "starting" || fullQualityMissing(item)
+    );
+    pollTimer = window.setTimeout(() => {
       refresh()
         .then(() => {
           pollFailures = 0;
@@ -320,9 +396,36 @@
           if (pollFailures < 2 || !summary || latestItems.size) return;
           summary.className = "status-pill status-warning";
           summary.textContent = t("live.starting");
-        });
-    }, 3000);
+        })
+        .finally(schedulePolling);
+    }, starting ? 1000 : 3000);
   };
+
+  // --- Hidden page -----------------------------------------------------------
+  // Nobody watches a hidden tab: end its players and stop asking, so the server can stop the
+  // streams. A short look at another tab does not interrupt anything.
+  const SUSPEND_AFTER_MS = 30000;
+  let suspendTimer = null;
+
+  const suspend = () => {
+    if (!document.hidden || document.pictureInPictureElement) return;
+    suspended = true;
+    window.clearTimeout(pollTimer);
+    cards.forEach((card) => {
+      ensurePlaceholder(card.querySelector("[data-live-player]"), "starting");
+      card.dataset.liveState = "starting";
+    });
+  };
+
+  document.addEventListener("visibilitychange", () => {
+    window.clearTimeout(suspendTimer);
+    if (document.hidden) {
+      suspendTimer = window.setTimeout(suspend, SUSPEND_AFTER_MS);
+    } else if (suspended) {
+      suspended = false;
+      refresh().catch(() => {}).finally(schedulePolling);
+    }
+  });
 
   // --- Fullscreen / kiosk mode -------------------------------------------
   const setKiosk = (active) => {
@@ -408,6 +511,9 @@
     window.history.replaceState(null, "", pathname + search + (focusedKey ? `#${focusedKey}` : ""));
     applyRotation();
     layoutChanged();
+    if (!latestItems.size) return;
+    renderItems([...latestItems.values()]);
+    refresh().catch(() => {}).finally(schedulePolling);
   };
 
   cards.forEach((card) => {
@@ -424,11 +530,7 @@
         event.stopPropagation();
         setPreferredTransport(key, button.dataset.liveTransportBtn);
         const item = latestItems.get(key);
-        const player = card.querySelector("[data-live-player]");
-        if (item && player && item.status === "running") {
-          ensureVideo(player, item);
-        }
-        if (item) updateTransportSwitch(card, item);
+        if (item) renderItem(item);
       });
     });
   });

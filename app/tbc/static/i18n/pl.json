@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Wszystkie kamery",
   "live.enlarge": "Powiększ kamerę",
   "live.saved_layout": "Zapisany układ",
-  "live.saved_layout_short": "Standard"
+  "live.saved_layout_short": "Standard",
+  "camera.substream_url": "Adres URL strumienia pomocniczego dla kafelków na żywo (opcjonalnie)",
+  "camera.substream_detected": "Wykryto automatycznie:",
+  "camera.substream_hint": "Małe kafelki na żywo używają tego strumienia o niższej rozdzielczości. Powiększony obraz i nagrania zachowują pełną jakość.",
+  "camera.remove_substream_url": "Usuń adres URL strumienia pomocniczego"
 }

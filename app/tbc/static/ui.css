@@ -1202,6 +1202,40 @@ main:has(> .nvr) {
   text-align: center;
 }
 
+/* While a stream of another quality loads, two players lie on top of each other. */
+.live-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.live-layer.is-loading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* The camera's last stored image, until the first live picture covers it. */
+.live-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.55;
+}
+
+.is-focused .live-preview {
+  object-fit: contain;
+}
+
+.live-card:not([data-live-state="starting"], [data-live-state="running"]) .live-preview {
+  display: none;
+}
+
+#nvr .live-card:has(.live-preview) .live-placeholder {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  color: #fff;
+}
+
 #nvr .live-card:not(.is-focused) .live-player-shell {
   cursor: pointer;
 }

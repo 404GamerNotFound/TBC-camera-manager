@@ -11,6 +11,22 @@
   of the others while all streams keep playing; the enlarged camera stays in the address, so it
   survives a reload and can be bookmarked. Each viewer can choose 2, 3 or 4 columns for their
   browser. Camera movement controls and the player bar now appear on the enlarged camera only.
+- Performance: live streams (HLS) and Birdseye now stop about 90 seconds after the last viewer left
+  instead of running until the app restarts. They start again on their own when someone opens the
+  page, returns to a hidden tab, or a player requests the stream.
+- Security: stream addresses of cameras and channels, which usually contain the camera password, are
+  now encrypted in the database like the passwords themselves. Existing entries are converted on the
+  first start. Older versions cannot read them: back up the database before updating if you may want
+  to go back.
+- Performance: small live tiles use the camera's low-resolution stream when it has one; the enlarged
+  camera and very large tiles switch to the full-quality stream without a gap. The low-resolution
+  stream is detected through ONVIF at the next camera check, or entered in the camera's connection
+  settings. Recordings, detection and snapshots keep using the main stream.
+- Performance: the live page opens immediately with each camera's last preview image instead of
+  waiting up to 5 seconds for the streams. A live wall in a hidden tab ends its streams after 30
+  seconds, and detection boxes for all tiles are fetched with one request instead of one per camera.
+- Fixed a live player staying frozen after its stream restarted, and a stream that is still
+  connecting being started over when the page is reloaded.
 - UI: every live tile links to the timeline of its camera. Full screen also works in browsers that
   cannot put a whole page into full screen, such as on iPhones, by hiding the app's own bars.
 - Fixed detection boxes being drawn in the wrong place on live tiles that crop the picture.

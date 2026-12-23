@@ -1348,5 +1348,9 @@
   "live.all_cameras": "모든 카메라",
   "live.enlarge": "카메라 확대",
   "live.saved_layout": "저장된 레이아웃",
-  "live.saved_layout_short": "기본"
+  "live.saved_layout_short": "기본",
+  "camera.substream_url": "라이브 타일용 서브스트림 URL(선택 사항)",
+  "camera.substream_detected": "자동 감지됨:",
+  "camera.substream_hint": "작은 라이브 타일은 이 저해상도 스트림을 사용합니다. 확대된 화면과 녹화는 전체 화질을 유지합니다.",
+  "camera.remove_substream_url": "서브스트림 URL 제거"
 }

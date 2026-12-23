@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Alle kameras",
   "live.enlarge": "Vergroot kamera",
   "live.saved_layout": "Gestoorde uitleg",
-  "live.saved_layout_short": "Standaard"
+  "live.saved_layout_short": "Standaard",
+  "camera.substream_url": "Substroom-URL vir lewendige teëls (opsioneel)",
+  "camera.substream_detected": "Outomaties bespeur:",
+  "camera.substream_hint": "Klein lewendige teëls gebruik hierdie stroom met laer resolusie. Die vergrote beeld en opnames behou die volle gehalte.",
+  "camera.remove_substream_url": "Verwyder substroom-URL"
 }

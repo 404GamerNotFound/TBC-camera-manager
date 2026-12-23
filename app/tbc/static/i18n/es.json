@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Todas las cámaras",
   "live.enlarge": "Ampliar cámara",
   "live.saved_layout": "Diseño guardado",
-  "live.saved_layout_short": "Estándar"
+  "live.saved_layout_short": "Estándar",
+  "camera.substream_url": "URL del subflujo para mosaicos en directo (opcional)",
+  "camera.substream_detected": "Detectado automáticamente:",
+  "camera.substream_hint": "Los mosaicos pequeños usan este flujo de menor resolución. La imagen ampliada y las grabaciones mantienen la calidad completa.",
+  "camera.remove_substream_url": "Eliminar URL del subflujo"
 }

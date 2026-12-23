@@ -1348,5 +1348,9 @@
   "live.all_cameras": "すべてのカメラ",
   "live.enlarge": "カメラを拡大",
   "live.saved_layout": "保存済みレイアウト",
-  "live.saved_layout_short": "標準"
+  "live.saved_layout_short": "標準",
+  "camera.substream_url": "ライブタイル用サブストリームURL(任意)",
+  "camera.substream_detected": "自動検出:",
+  "camera.substream_hint": "小さなライブタイルはこの低解像度ストリームを使用します。拡大表示と録画はフル画質のままです。",
+  "camera.remove_substream_url": "サブストリームURLを削除"
 }

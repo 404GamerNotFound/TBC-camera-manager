@@ -1348,5 +1348,9 @@
   "live.all_cameras": "تمام کیمرے",
   "live.enlarge": "کیمرہ بڑا کریں",
   "live.saved_layout": "محفوظ شدہ لے آؤٹ",
-  "live.saved_layout_short": "معیاری"
+  "live.saved_layout_short": "معیاری",
+  "camera.substream_url": "لائیو ٹائلز کے لیے سب اسٹریم URL (اختیاری)",
+  "camera.substream_detected": "خودکار طور پر معلوم ہوا:",
+  "camera.substream_hint": "چھوٹی لائیو ٹائلیں کم ریزولوشن والی یہ اسٹریم استعمال کرتی ہیں۔ بڑی کی گئی تصویر اور ریکارڈنگز مکمل معیار برقرار رکھتی ہیں۔",
+  "camera.remove_substream_url": "سب اسٹریم URL ہٹائیں"
 }

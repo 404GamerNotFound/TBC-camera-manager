@@ -1348,5 +1348,9 @@
   "live.all_cameras": "كل الكاميرات",
   "live.enlarge": "تكبير الكاميرا",
   "live.saved_layout": "التخطيط المحفوظ",
-  "live.saved_layout_short": "افتراضي"
+  "live.saved_layout_short": "افتراضي",
+  "camera.substream_url": "عنوان البث الفرعي لمربعات العرض المباشر (اختياري)",
+  "camera.substream_detected": "تم اكتشافه تلقائيًا:",
+  "camera.substream_hint": "تستخدم المربعات الصغيرة هذا البث الأقل دقة. وتحتفظ الصورة المكبرة والتسجيلات بالجودة الكاملة.",
+  "camera.remove_substream_url": "إزالة عنوان البث الفرعي"
 }

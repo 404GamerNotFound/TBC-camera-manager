@@ -1348,5 +1348,9 @@
   "live.all_cameras": "All cameras",
   "live.enlarge": "Enlarge camera",
   "live.saved_layout": "Saved layout",
-  "live.saved_layout_short": "Standard"
+  "live.saved_layout_short": "Standard",
+  "camera.substream_url": "Substream URL for live tiles (optional)",
+  "camera.substream_detected": "Detected automatically:",
+  "camera.substream_hint": "Small live tiles use this lower-resolution stream. The enlarged picture and recordings keep the full quality.",
+  "camera.remove_substream_url": "Remove substream URL"
 }

@@ -1348,5 +1348,9 @@
   "live.all_cameras": "అన్ని కెమెరాలు",
   "live.enlarge": "కెమెరాను పెద్దది చేయండి",
   "live.saved_layout": "సేవ్ చేసిన లేఅవుట్",
-  "live.saved_layout_short": "ప్రామాణికం"
+  "live.saved_layout_short": "ప్రామాణికం",
+  "camera.substream_url": "లైవ్ టైల్స్ కోసం సబ్‌స్ట్రీమ్ URL (ఐచ్ఛికం)",
+  "camera.substream_detected": "స్వయంచాలకంగా గుర్తించబడింది:",
+  "camera.substream_hint": "చిన్న లైవ్ టైల్స్ తక్కువ రిజల్యూషన్ ఉన్న ఈ స్ట్రీమ్‌ను ఉపయోగిస్తాయి. పెద్దది చేసిన చిత్రం, రికార్డింగ్‌లు పూర్తి నాణ్యతను కొనసాగిస్తాయి.",
+  "camera.remove_substream_url": "సబ్‌స్ట్రీమ్ URL ను తీసివేయండి"
 }

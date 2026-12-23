@@ -286,6 +286,7 @@ async def api_v1_camera_stream_segment(request: Request, camera_id: int, segment
         return guard
     if not segment.endswith(".ts") or segment.startswith("."):
         return JSONResponse({"error": "invalid segment"}, status_code=status.HTTP_404_NOT_FOUND)
+    LIVE_MANAGER.touch(_api_stream_key(camera_id))
     path = LIVE_MANAGER.segment_path(_api_stream_key(camera_id), segment)
     if not path.exists():
         return JSONResponse({"error": "not found"}, status_code=status.HTTP_404_NOT_FOUND)

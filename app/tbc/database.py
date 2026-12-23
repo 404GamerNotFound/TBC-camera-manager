@@ -45,6 +45,11 @@ def _decrypt_field(value: str | None) -> str | None:
         return value
 
 
+# Stream addresses usually contain the camera's user name and password.
+CAMERA_SECRET_FIELDS = ("password", "manual_stream_uri", "stream_uri", "manual_substream_uri", "substream_uri")
+CHANNEL_SECRET_FIELDS = ("stream_uri", "substream_uri")
+
+
 def _decrypt_row(row: dict[str, Any], fields: Iterable[str]) -> dict[str, Any]:
     for field in fields:
         if field in row:
@@ -123,6 +128,8 @@ CREATE TABLE IF NOT EXISTS cameras (
     serial TEXT,
     manual_stream_uri TEXT,
     stream_uri TEXT,
+    manual_substream_uri TEXT,
+    substream_uri TEXT,
     recording_enabled INTEGER NOT NULL DEFAULT 0,
     recording_duration_seconds INTEGER NOT NULL DEFAULT 30,
     recording_pre_seconds INTEGER NOT NULL DEFAULT 0,
@@ -193,6 +200,7 @@ CREATE TABLE IF NOT EXISTS camera_channels (
     name TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     stream_uri TEXT,
+    substream_uri TEXT,
     last_seen_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -699,6 +707,9 @@ MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE cameras ADD COLUMN recording_storage_id INTEGER",
     "ALTER TABLE cameras ADD COLUMN recording_last_started_at TEXT",
     "ALTER TABLE cameras ADD COLUMN manual_stream_uri TEXT",
+    "ALTER TABLE cameras ADD COLUMN manual_substream_uri TEXT",
+    "ALTER TABLE cameras ADD COLUMN substream_uri TEXT",
+    "ALTER TABLE camera_channels ADD COLUMN substream_uri TEXT",
     "ALTER TABLE cameras ADD COLUMN performance_cpu REAL",
     "ALTER TABLE cameras ADD COLUMN performance_codec_rate INTEGER",
     "ALTER TABLE cameras ADD COLUMN performance_net_throughput INTEGER",
@@ -836,8 +847,11 @@ def _encrypt_plaintext_secrets_in_place(database_path: str) -> None:
     if _ENCRYPTION_KEY is None:
         return
     with connect(database_path) as db:
+        # Overwrite the replaced plaintext in the file instead of only releasing its space.
+        db.execute("PRAGMA secure_delete=ON")
         for table, id_column, fields in (
-            ("cameras", "id", ("password",)),
+            ("cameras", "id", CAMERA_SECRET_FIELDS),
+            ("camera_channels", "id", CHANNEL_SECRET_FIELDS),
             ("cloud_accounts", "id", ("secret",)),
             ("network_accounts", "id", ("secret",)),
             ("storage_targets", "id", ("s3_secret_access_key", "webdav_password")),
@@ -1027,7 +1041,7 @@ def list_cameras(database_path: str) -> list[dict[str, Any]]:
             ORDER BY c.name COLLATE NOCASE
             """
         ).fetchall()
-    return [_decrypt_row(dict(row), ("password",)) for row in rows]
+    return [_decrypt_row(dict(row), CAMERA_SECRET_FIELDS) for row in rows]
 
 
 def list_cameras_for_user(database_path: str, user_id: int, role: str) -> list[dict[str, Any]]:
@@ -1051,7 +1065,7 @@ def list_cameras_for_user(database_path: str, user_id: int, role: str) -> list[d
             """,
             (user_id,),
         ).fetchall()
-    return [_decrypt_row(dict(row), ("password",)) for row in rows]
+    return [_decrypt_row(dict(row), CAMERA_SECRET_FIELDS) for row in rows]
 
 
 def get_camera(database_path: str, camera_id: int) -> dict[str, Any] | None:
@@ -1065,7 +1079,7 @@ def get_camera(database_path: str, camera_id: int) -> dict[str, Any] | None:
             """,
             (camera_id,),
         ).fetchone()
-    return _decrypt_row(dict(row), ("password",)) if row else None
+    return _decrypt_row(dict(row), CAMERA_SECRET_FIELDS) if row else None
 
 
 def count_cameras_by_module(database_path: str, module_key: str) -> int:
@@ -1851,7 +1865,7 @@ def create_camera(
             """,
             (
                 module_key, name, host, onvif_port, http_port, rtsp_port,
-                username, _encrypt_field(password), manual_stream_uri,
+                username, _encrypt_field(password), _encrypt_field(manual_stream_uri),
             ),
         )
         return int(cursor.lastrowid)
@@ -1875,6 +1889,8 @@ def update_camera_connection(
     rtsp_port: int | None = None,
     manual_stream_uri: str | None = None,
     clear_manual_stream_uri: bool = False,
+    manual_substream_uri: str | None = None,
+    clear_manual_substream_uri: bool = False,
 ) -> None:
     with connect(database_path) as db:
         db.execute(
@@ -1892,11 +1908,16 @@ def update_camera_connection(
                        WHEN ? IS NOT NULL THEN ?
                        ELSE manual_stream_uri
                    END,
+                   manual_substream_uri = CASE
+                       WHEN ? = 1 THEN NULL
+                       ELSE COALESCE(?, manual_substream_uri)
+                   END,
                    manufacturer = NULL,
                    model = NULL,
                    firmware = NULL,
                    serial = NULL,
                    stream_uri = NULL,
+                   substream_uri = NULL,
                    last_probe_status = NULL,
                    last_probe_message = NULL,
                    updated_at = CURRENT_TIMESTAMP
@@ -1906,7 +1927,9 @@ def update_camera_connection(
                 name, host, onvif_port, http_port, rtsp_port, username, _encrypt_field(password),
                 1 if clear_manual_stream_uri else 0,
                 manual_stream_uri,
-                manual_stream_uri,
+                _encrypt_field(manual_stream_uri),
+                1 if clear_manual_substream_uri else 0,
+                _encrypt_field(manual_substream_uri),
                 camera_id,
             ),
         )
@@ -1917,18 +1940,23 @@ def upsert_camera_channels(database_path: str, camera_id: int, channels: Iterabl
         for channel in channels:
             channel_index = int(channel["channel_index"])
             name = str(channel.get("name") or f"Channel {channel_index + 1}")
-            stream_uri = channel.get("stream_uri")
+            stream_uri = _encrypt_field(channel.get("stream_uri"))
+            substream_uri = _encrypt_field(channel.get("substream_uri"))
             db.execute(
                 """
-                INSERT INTO camera_channels (camera_id, channel_index, name, stream_uri, last_seen_at)
-                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+                INSERT INTO camera_channels (camera_id, channel_index, name, stream_uri, substream_uri, last_seen_at)
+                VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(camera_id, channel_index) DO UPDATE SET
                     name = COALESCE(camera_channels.name, excluded.name),
                     stream_uri = COALESCE(excluded.stream_uri, camera_channels.stream_uri),
+                    substream_uri = CASE
+                        WHEN excluded.stream_uri IS NULL THEN camera_channels.substream_uri
+                        ELSE excluded.substream_uri
+                    END,
                     last_seen_at = CURRENT_TIMESTAMP,
                     updated_at = CURRENT_TIMESTAMP
                 """,
-                (camera_id, channel_index, name, stream_uri),
+                (camera_id, channel_index, name, stream_uri, substream_uri),
             )
 
 
@@ -1943,7 +1971,7 @@ def list_camera_channels(database_path: str, camera_id: int) -> list[dict[str, A
             """,
             (camera_id,),
         ).fetchall()
-    return [dict(row) for row in rows]
+    return [_decrypt_row(dict(row), CHANNEL_SECRET_FIELDS) for row in rows]
 
 
 def list_camera_channels_for_cameras(
@@ -1967,7 +1995,7 @@ def list_camera_channels_for_cameras(
         ).fetchall()
     channels_by_camera: dict[int, list[dict[str, Any]]] = {camera_id: [] for camera_id in camera_ids}
     for row in rows:
-        channels_by_camera[row["camera_id"]].append(dict(row))
+        channels_by_camera[row["camera_id"]].append(_decrypt_row(dict(row), CHANNEL_SECRET_FIELDS))
     return channels_by_camera
 
 
@@ -1982,7 +2010,7 @@ def get_camera_channel(database_path: str, channel_id: int) -> dict[str, Any] | 
             """,
             (channel_id,),
         ).fetchone()
-    return dict(row) if row else None
+    return _decrypt_row(dict(row), (*CHANNEL_SECRET_FIELDS, "camera_stream_uri")) if row else None
 
 
 def update_camera_channel(database_path: str, channel_id: int, *, name: str, enabled: bool) -> None:
@@ -3210,6 +3238,7 @@ def update_camera_probe(
     firmware: str | None = None,
     serial: str | None = None,
     stream_uri: str | None = None,
+    substream_uri: str | None = None,
     metrics: dict[str, int | float] | None = None,
 ) -> None:
     metrics = metrics or {}
@@ -3222,6 +3251,7 @@ def update_camera_probe(
                    firmware = COALESCE(?, firmware),
                    serial = COALESCE(?, serial),
                    stream_uri = COALESCE(?, stream_uri),
+                   substream_uri = CASE WHEN ? IS NULL THEN substream_uri ELSE ? END,
                    performance_cpu = ?,
                    performance_codec_rate = ?,
                    performance_net_throughput = ?,
@@ -3236,7 +3266,9 @@ def update_camera_probe(
                 model,
                 firmware,
                 serial,
+                _encrypt_field(stream_uri),
                 stream_uri,
+                _encrypt_field(substream_uri),
                 metrics.get("cpu_used"),
                 metrics.get("codec_rate"),
                 metrics.get("net_throughput"),
@@ -3347,6 +3379,26 @@ def list_detections(database_path: str, camera_id: int) -> list[dict[str, Any]]:
              ORDER BY channel IS NULL, channel, category, label COLLATE NOCASE
             """,
             (camera_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def list_active_local_detections(database_path: str, camera_ids: list[int]) -> list[dict[str, Any]]:
+    if not camera_ids:
+        return []
+    placeholders = ",".join("?" for _ in camera_ids)
+    with connect(database_path) as db:
+        rows = db.execute(
+            f"""
+            SELECT camera_id, detection_key, label, raw_value
+              FROM camera_detections
+             WHERE camera_id IN ({placeholders})
+               AND source = 'local_ai'
+               AND active = 1
+               AND raw_value IS NOT NULL
+             ORDER BY camera_id, label COLLATE NOCASE
+            """,
+            camera_ids,
         ).fetchall()
     return [dict(row) for row in rows]
 

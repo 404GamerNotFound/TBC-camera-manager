@@ -1348,5 +1348,9 @@
   "live.all_cameras": "所有摄像头",
   "live.enlarge": "放大摄像头",
   "live.saved_layout": "已保存的布局",
-  "live.saved_layout_short": "标准"
+  "live.saved_layout_short": "标准",
+  "camera.substream_url": "实时画面磁贴的子码流 URL(可选)",
+  "camera.substream_detected": "自动检测:",
+  "camera.substream_hint": "小型实时磁贴使用此低分辨率码流。放大画面和录像保持完整画质。",
+  "camera.remove_substream_url": "移除子码流 URL"
 }

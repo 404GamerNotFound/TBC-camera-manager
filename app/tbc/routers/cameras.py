@@ -61,6 +61,7 @@ from ..main import (
     _redirect,
     _refresh_camera,
     _require_admin,
+    _reset_live_streams,
     _require_camera_access,
     _require_login,
     _run_firmware_update_task,
@@ -462,7 +463,8 @@ async def clear_camera_network_mapping_route(request: Request, camera_id: int):
     return _redirect(f"/cameras/{camera_id}#network")
 
 @router.get("/cameras/{camera_id}/snapshot.jpg")
-async def dashboard_camera_snapshot(request: Request, camera_id: int):
+async def dashboard_camera_snapshot(request: Request, camera_id: int, cached: bool = Query(False)):
+    """`cached=1` returns the last stored image or 404, without contacting the camera."""
     guard = _require_camera_access(request, camera_id)
     if guard:
         return guard
@@ -470,12 +472,15 @@ async def dashboard_camera_snapshot(request: Request, camera_id: int):
     stream_uri = stream_uri_for(camera) if camera else None
     if not stream_uri:
         return JSONResponse({"error": "snapshot not available"}, status_code=status.HTTP_404_NOT_FOUND)
-    async with SNAPSHOT_SEMAPHORE:
-        snapshot_path = await asyncio.to_thread(
-            SNAPSHOT_MANAGER.refresh_if_due,
-            camera_id,
-            stream_uri,
-        )
+    if cached:
+        snapshot_path = SNAPSHOT_MANAGER.path_for(camera_id)
+    else:
+        async with SNAPSHOT_SEMAPHORE:
+            snapshot_path = await asyncio.to_thread(
+                SNAPSHOT_MANAGER.refresh_if_due,
+                camera_id,
+                stream_uri,
+            )
     if snapshot_path is None or not snapshot_path.exists():
         return JSONResponse({"error": "snapshot not available"}, status_code=status.HTTP_404_NOT_FOUND)
     return FileResponse(
@@ -1127,6 +1132,8 @@ async def update_camera_connection(
     password: str = Form(""),
     manual_stream_uri: str = Form(""),
     clear_manual_stream_uri: str | None = Form(None),
+    manual_substream_uri: str = Form(""),
+    clear_manual_substream_uri: str | None = Form(None),
 ):
     guard = _require_admin(request)
     if guard:
@@ -1145,6 +1152,9 @@ async def update_camera_connection(
             validate_manual_stream_uri(manual_stream_uri)
             if manual_stream_uri.strip()
             else None
+        )
+        normalized_substream_uri = (
+            validate_manual_stream_uri(manual_substream_uri) if manual_substream_uri.strip() else None
         )
     except ValueError as exc:
         _set_flash(request, "common.raw_message", {"message": str(exc)}, "error")
@@ -1184,6 +1194,8 @@ async def update_camera_connection(
         password=values["password"],
         manual_stream_uri=normalized_manual_uri,
         clear_manual_stream_uri=clear_manual,
+        manual_substream_uri=normalized_substream_uri,
+        clear_manual_substream_uri=clear_manual_substream_uri == "on",
     )
     audit.log_event(
         request,
@@ -1200,6 +1212,7 @@ async def update_camera_connection(
     except Exception as exc:
         LOGGER.exception("Kamera %s konnte nach Verbindungsupdate nicht geprüft werden", camera_id)
         _set_flash(request, "connection.saved_probe_failed", {"error": exc}, "error")
+    await asyncio.to_thread(_reset_live_streams, camera_id)
     return _redirect(f"/cameras/{camera_id}")
 
 @router.post("/cameras/{camera_id}/delete")

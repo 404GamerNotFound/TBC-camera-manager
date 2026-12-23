@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Todas as câmeras",
   "live.enlarge": "Ampliar câmera",
   "live.saved_layout": "Layout salvo",
-  "live.saved_layout_short": "Padrão"
+  "live.saved_layout_short": "Padrão",
+  "camera.substream_url": "URL do substream para blocos ao vivo (opcional)",
+  "camera.substream_detected": "Detectado automaticamente:",
+  "camera.substream_hint": "Os blocos ao vivo pequenos usam este stream de menor resolução. A imagem ampliada e as gravações mantêm a qualidade total.",
+  "camera.remove_substream_url": "Remover URL do substream"
 }

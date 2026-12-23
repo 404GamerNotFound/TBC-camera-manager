@@ -28,6 +28,9 @@ class OnvifStreamProfile:
     width: int | None = None
     height: int | None = None
     fps: float | None = None
+    encoding: str | None = None
+    # Filled in by _best_profile_per_lens() for the profile it keeps.
+    substream_uri: str | None = None
 
     @property
     def quality_key(self) -> tuple[int, float]:
@@ -193,6 +196,7 @@ def _stream_profile_from(profile: Any, uri: str) -> OnvifStreamProfile:
         width=getattr(resolution, "Width", None),
         height=getattr(resolution, "Height", None),
         fps=getattr(rate_control, "FrameRateLimit", None),
+        encoding=getattr(video_encoder, "Encoding", None),
     )
 
 
@@ -213,7 +217,29 @@ def _best_profile_per_lens(profiles: list[OnvifStreamProfile]) -> list[OnvifStre
         current_best = best_by_lens.get(lens_key)
         if current_best is None or candidate.quality_key > current_best.quality_key:
             best_by_lens[lens_key] = candidate
+    for lens_key, best in best_by_lens.items():
+        best.substream_uri = _substream_for(best, [item for item in profiles if item.source_token == lens_key])
     return list(best_by_lens.values())
+
+
+# Enough for a live tile on a high-resolution screen, far below a main stream.
+SUBSTREAM_MAX_WIDTH = 1280
+
+
+def _substream_for(main: OnvifStreamProfile, profiles: list[OnvifStreamProfile]) -> str | None:
+    """The sharpest profile of the same lens that is still clearly smaller than its
+    main stream. JPEG profiles are left out: they cannot be passed through as HLS."""
+    candidates = [
+        profile
+        for profile in profiles
+        if profile.uri != main.uri
+        and profile.width
+        and profile.height
+        and profile.width <= SUBSTREAM_MAX_WIDTH
+        and profile.width * profile.height * 2 <= main.quality_key[0]
+        and "JPEG" not in str(profile.encoding or "").upper()
+    ]
+    return max(candidates, key=lambda profile: profile.quality_key).uri if candidates else None
 
 
 def _field(data: Any, name: str) -> str | None:

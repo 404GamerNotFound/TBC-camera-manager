@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Toutes les caméras",
   "live.enlarge": "Agrandir la caméra",
   "live.saved_layout": "Disposition enregistrée",
-  "live.saved_layout_short": "Standard"
+  "live.saved_layout_short": "Standard",
+  "camera.substream_url": "URL du flux secondaire pour les vignettes en direct (facultatif)",
+  "camera.substream_detected": "Détecté automatiquement :",
+  "camera.substream_hint": "Les petites vignettes en direct utilisent ce flux de résolution inférieure. L'image agrandie et les enregistrements conservent la pleine qualité.",
+  "camera.remove_substream_url": "Supprimer l'URL du flux secondaire"
 }

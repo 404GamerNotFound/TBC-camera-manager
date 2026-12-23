@@ -1348,5 +1348,9 @@
   "live.all_cameras": "सर्व कॅमेरे",
   "live.enlarge": "कॅमेरा मोठा करा",
   "live.saved_layout": "जतन केलेला लेआउट",
-  "live.saved_layout_short": "मानक"
+  "live.saved_layout_short": "मानक",
+  "camera.substream_url": "लाइव्ह टाइलसाठी सबस्ट्रीम URL (पर्यायी)",
+  "camera.substream_detected": "आपोआप ओळखले:",
+  "camera.substream_hint": "लहान लाइव्ह टाइल कमी रिझोल्यूशनचा हा स्ट्रीम वापरतात. मोठे केलेले चित्र आणि रेकॉर्डिंग पूर्ण गुणवत्ता राखतात.",
+  "camera.remove_substream_url": "सबस्ट्रीम URL काढा"
 }

@@ -90,11 +90,12 @@
     data-live-card
     data-live-key="{{ item.key }}"
     data-live-name="{{ item.name }}"
-    data-live-state="{{ item.status }}"
+    data-live-state="{{ item.tile.status }}"
     data-sort-order="{{ item.sort_order }}"
     data-column-span="{{ item.column_span }}"
     data-row-span="{{ item.row_span }}"
   >
+    {% if item.preview_url %}<img class="live-preview" src="{{ item.preview_url }}" alt="" decoding="async">{% endif %}
     <div
       class="live-player-shell"
       data-live-player
@@ -103,12 +104,12 @@
       data-can-control="{{ '1' if role == 'admin' else '0' }}"
       data-live-expand
     >
-      <div class="live-placeholder" {% if item.status == 'starting' %}data-i18n="live.stream_starting"{% else %}data-i18n="live.waiting"{% endif %}>{{ 'Stream is starting' if item.status == 'starting' else 'Waiting for stream' }}</div>
+      <div class="live-placeholder" {% if item.tile.status == 'starting' %}data-i18n="live.stream_starting"{% else %}data-i18n="live.waiting"{% endif %}>{{ 'Stream is starting' if item.tile.status == 'starting' else 'Waiting for stream' }}</div>
     </div>
     <span class="live-card-name"><i aria-hidden="true"></i><span>{{ item.name }}</span></span>
     <div class="live-card-overlay">
       <div class="live-card-overlay-row">
-        <span class="status-pill status-{{ 'active' if item.status == 'running' else 'warning' if item.status == 'starting' else 'error' if item.status in ['failed', 'missing'] else 'idle' }}" data-live-status data-i18n="status.{{ item.status }}">{{ item.status }}</span>
+        <span class="status-pill status-{{ 'active' if item.tile.status == 'running' else 'warning' if item.tile.status == 'starting' else 'error' if item.tile.status in ['failed', 'missing'] else 'idle' }}" data-live-status data-i18n="status.{{ item.tile.status }}">{{ item.tile.status }}</span>
         <div class="live-card-tools">
           <div class="live-transport-switch" data-live-transport-switch {% if not item.webrtc_available %}hidden{% endif %}>
             <button type="button" class="live-transport-btn" data-live-transport-btn="hls" data-i18n="live.transport_hls">HLS</button>
@@ -125,9 +126,9 @@
           {% endif %}
         </div>
       </div>
-      <details class="live-card-error-details" data-live-error-details {% if item.status not in ['failed', 'missing'] or not item.message %}hidden{% endif %}>
+      <details class="live-card-error-details" data-live-error-details {% if item.tile.status not in ['failed', 'missing'] or not item.tile.message %}hidden{% endif %}>
         <summary data-i18n="live.error_details">Technical error details</summary>
-        <pre data-live-message>{{ item.message }}</pre>
+        <pre data-live-message>{{ item.tile.message }}</pre>
       </details>
     </div>
   </article>

@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Lahat ng camera",
   "live.enlarge": "Palakihin ang camera",
   "live.saved_layout": "Naka-save na layout",
-  "live.saved_layout_short": "Karaniwan"
+  "live.saved_layout_short": "Karaniwan",
+  "camera.substream_url": "URL ng substream para sa mga live tile (opsyonal)",
+  "camera.substream_detected": "Awtomatikong natukoy:",
+  "camera.substream_hint": "Ginagamit ng maliliit na live tile ang stream na ito na mas mababa ang resolution. Nananatiling buo ang kalidad ng pinalaking larawan at mga recording.",
+  "camera.remove_substream_url": "Alisin ang URL ng substream"
 }

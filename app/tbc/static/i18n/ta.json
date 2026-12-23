@@ -1348,5 +1348,9 @@
   "live.all_cameras": "அனைத்து கேமராக்கள்",
   "live.enlarge": "கேமராவைப் பெரிதாக்கு",
   "live.saved_layout": "சேமித்த தளவமைப்பு",
-  "live.saved_layout_short": "இயல்பு"
+  "live.saved_layout_short": "இயல்பு",
+  "camera.substream_url": "நேரலை ஓடுகளுக்கான துணை ஸ்ட்ரீம் URL (விருப்பத்தேர்வு)",
+  "camera.substream_detected": "தானாகக் கண்டறியப்பட்டது:",
+  "camera.substream_hint": "சிறிய நேரலை ஓடுகள் இந்தக் குறைந்த தெளிவுத்திறன் ஸ்ட்ரீமைப் பயன்படுத்துகின்றன. பெரிதாக்கிய படமும் பதிவுகளும் முழுத் தரத்தைத் தக்கவைக்கின்றன.",
+  "camera.remove_substream_url": "துணை ஸ்ட்ரீம் URL ஐ அகற்று"
 }

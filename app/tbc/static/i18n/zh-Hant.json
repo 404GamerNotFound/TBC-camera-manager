@@ -1348,5 +1348,9 @@
   "live.all_cameras": "所有攝影機",
   "live.enlarge": "放大攝影機",
   "live.saved_layout": "已儲存的版面配置",
-  "live.saved_layout_short": "標準"
+  "live.saved_layout_short": "標準",
+  "camera.substream_url": "即時畫面磚的子串流 URL(選填)",
+  "camera.substream_detected": "自動偵測:",
+  "camera.substream_hint": "小型即時畫面磚使用此低解析度串流。放大畫面與錄影維持完整畫質。",
+  "camera.remove_substream_url": "移除子串流 URL"
 }

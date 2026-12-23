@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Semua kamera",
   "live.enlarge": "Perbesar kamera",
   "live.saved_layout": "Tata letak tersimpan",
-  "live.saved_layout_short": "Standar"
+  "live.saved_layout_short": "Standar",
+  "camera.substream_url": "URL substream untuk petak langsung (opsional)",
+  "camera.substream_detected": "Terdeteksi otomatis:",
+  "camera.substream_hint": "Petak langsung kecil memakai stream beresolusi lebih rendah ini. Gambar yang diperbesar dan rekaman tetap berkualitas penuh.",
+  "camera.remove_substream_url": "Hapus URL substream"
 }

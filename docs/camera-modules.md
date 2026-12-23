@@ -100,6 +100,10 @@ only `rtsp://` and `rtsps://`, and never renders it unredacted in HTML. The exte
 `ubiquiti` and `sonoff` plugins and the built-in `rtsp_only` module use the shared
 `manual_rtsp/` implementation.
 
+A module may also set `substream_uri` on the `CameraSnapshot`, and on each entry of `channels`, to
+the address of a low-resolution stream. Small live tiles then use it instead of `stream_uri`. It must
+show the same picture in a codec that browsers can play from HLS; leave it out if the camera has none.
+
 The unified `CameraSnapshot` contains device status, manufacturer data, RTSP URI, detection
 states, and channels. Detection rows use `key`, `label`, `category`, `channel`, `supported`,
 `active`, `source`, and optionally `raw_value`.

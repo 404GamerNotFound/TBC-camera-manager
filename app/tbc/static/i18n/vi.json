@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Tất cả camera",
   "live.enlarge": "Phóng to camera",
   "live.saved_layout": "Bố cục đã lưu",
-  "live.saved_layout_short": "Tiêu chuẩn"
+  "live.saved_layout_short": "Tiêu chuẩn",
+  "camera.substream_url": "URL luồng phụ cho ô trực tiếp (tùy chọn)",
+  "camera.substream_detected": "Tự động phát hiện:",
+  "camera.substream_hint": "Các ô trực tiếp nhỏ dùng luồng có độ phân giải thấp hơn này. Hình phóng to và bản ghi vẫn giữ chất lượng đầy đủ.",
+  "camera.remove_substream_url": "Xóa URL luồng phụ"
 }

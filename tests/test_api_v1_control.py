@@ -28,6 +28,7 @@ import time
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from urllib.parse import urlsplit
 
@@ -1168,6 +1169,185 @@ class HomeAssistantIngressTests(unittest.TestCase):
         self.assertNotIn('fetchJson("/api/live/start-all", {method: "POST"})', source)
 
 
+class UnusedLiveStreamTests(unittest.TestCase):
+    def setUp(self):
+        _reset_database()
+        _login()
+        self.camera_id = _create_camera()
+        database.update_camera_probe(
+            main.SETTINGS.database_path, self.camera_id, status="ok", message="ready", stream_uri="rtsp://203.0.113.9/live"
+        )
+        self.live_key = f"camera-{self.camera_id}"
+        main.LIVE_MANAGER._idle_stopped.add(self.live_key)
+        self.addCleanup(main.LIVE_MANAGER._idle_stopped.discard, self.live_key)
+        self.addCleanup(main.LIVE_MANAGER._last_used.clear)
+
+    def test_open_wall_restarts_a_stream_that_was_stopped_as_unused(self):
+        with patch.object(main, "_start_live_item") as start_item:
+            CLIENT.get("/api/live/status")
+            start_item.assert_not_called()
+            CLIENT.get("/api/live/status?watching=1")
+            CLIENT.get("/api/live/status?watching=1")
+        start_item.assert_called_once()
+        self.assertIn(self.live_key, main.LIVE_MANAGER._last_used)
+
+    def test_returning_player_restarts_the_stream(self):
+        with patch("app.tbc.routers.live._start_live_item") as start_item, patch.object(
+            main.LIVE_MANAGER, "wait_until_ready", return_value=(False, "")
+        ):
+            CLIENT.get(f"/live/{self.live_key}/index.m3u8")
+        start_item.assert_called_once()
+
+    def test_cached_snapshot_never_contacts_the_camera(self):
+        with patch.object(main.SNAPSHOT_MANAGER, "refresh_if_due") as refresh:
+            response = CLIENT.get(f"/cameras/{self.camera_id}/snapshot.jpg?cached=1")
+        self.assertEqual(response.status_code, 404)
+        refresh.assert_not_called()
+
+
+class SubstreamTests(unittest.TestCase):
+    MAIN = "rtsp://203.0.113.9/main"
+    SUB = "rtsp://user:sub-pass-1@203.0.113.9/sub"
+
+    def setUp(self):
+        _reset_database()
+        _login()
+        self.camera_id = _create_camera()
+        self.key = f"camera-{self.camera_id}"
+        self._probe(self.SUB)
+        manager = main.LIVE_MANAGER
+        for state in (
+            main._SUBSTREAM_PAUSED_UNTIL, manager._idle_stopped, manager._last_used, manager._last_start_attempt,
+            manager._processes, manager._messages,
+        ):
+            state.clear()
+            self.addCleanup(state.clear)
+        self.started = []
+        self.status = {}
+
+        def start(key, uri):
+            manager._last_start_attempt[key] = 0
+            self.started.append((key, uri))
+
+        for name, fake in (("start", start), ("status", lambda key: self.status.get(key, "stopped"))):
+            patcher = patch.object(manager, name, side_effect=fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _probe(self, substream_uri):
+        database.update_camera_probe(
+            main.SETTINGS.database_path, self.camera_id, status="ok", message="ready",
+            stream_uri=self.MAIN, substream_uri=substream_uri,
+        )
+
+    def _item(self, query=""):
+        return CLIENT.get(f"/api/live/status{query}").json()["items"][0]
+
+    def test_wall_starts_only_the_low_resolution_stream(self):
+        page = CLIENT.get("/live")
+        self.assertEqual(self.started, [(f"{self.key}-sub", self.SUB)])
+        self.assertNotIn("sub-pass-1", page.text)
+        item = self._item()
+        self.assertEqual((item["key"], item["stream_key"]), (self.key, self.key))
+        self.assertEqual(item["tile"]["stream_key"], f"{self.key}-sub")
+        self.assertIn(f"/live/{self.key}-sub/index.m3u8", item["tile"]["playlist_url"])
+
+    def test_enlarging_starts_the_main_stream_and_then_releases_the_small_one(self):
+        CLIENT.get("/live")
+        self._item("?watching=1")
+        self.assertEqual(len(self.started), 1)
+        self._item(f"?watching=1&full={self.key}")
+        self.assertEqual(self.started[1:], [(self.key, self.MAIN)])
+        self.status[self.key] = "running"
+        main.LIVE_MANAGER._last_used.clear()
+        self._item(f"?watching=1&full={self.key}")
+        self.assertEqual(list(main.LIVE_MANAGER._last_used), [self.key])
+
+    def test_failed_low_resolution_stream_falls_back_to_the_main_stream(self):
+        self.status[f"{self.key}-sub"] = "failed"
+        self.assertEqual(self._item()["tile"]["stream_key"], self.key)
+        self.assertEqual(self.started, [(self.key, self.MAIN)])
+        # Later the low-resolution stream gets another chance.
+        self.status.clear()
+        main._SUBSTREAM_PAUSED_UNTIL[self.key] = 0
+        self.assertEqual(self._item("?watching=1")["tile"]["stream_key"], f"{self.key}-sub")
+        self.assertEqual(self.started[-1], (f"{self.key}-sub", self.SUB))
+
+    def test_camera_without_a_low_resolution_stream_uses_the_main_stream(self):
+        self._probe(None)
+        item = self._item()
+        self.assertEqual(item["tile"]["stream_key"], self.key)
+        self.assertEqual(item["tile"]["playlist_url"], item["playlist_url"])
+
+    def test_a_failed_check_keeps_the_known_address(self):
+        database.update_camera_probe(main.SETTINGS.database_path, self.camera_id, status="error", message="offline")
+        camera = database.get_camera(main.SETTINGS.database_path, self.camera_id)
+        self.assertEqual(camera["substream_uri"], self.SUB)
+
+    def test_access_check_covers_the_low_resolution_stream(self):
+        with patch.object(database, "user_can_access_camera", return_value=False):
+            response = CLIENT.get(f"/live/{self.key}-sub/index.m3u8", follow_redirects=False)
+        self.assertNotEqual(response.status_code, 200)
+        self.assertEqual(self.started, [])
+
+    def _save_connection(self, **fields):
+        camera = database.get_camera(main.SETTINGS.database_path, self.camera_id)
+        data = {key: camera[key] for key in ("name", "host", "onvif_port", "http_port", "rtsp_port", "username")}
+        refreshed = AsyncMock(return_value=SimpleNamespace(message="ready"))
+        with patch("app.tbc.routers.cameras._refresh_camera", refreshed):
+            CLIENT.post(f"/cameras/{self.camera_id}/connection", data={**data, **fields}, follow_redirects=False)
+        return database.get_camera(main.SETTINGS.database_path, self.camera_id)
+
+    def test_entered_address_wins_and_can_be_removed(self):
+        entered = "rtsp://203.0.113.9/entered"
+        camera = self._save_connection(manual_substream_uri=entered)
+        self.assertEqual(camera["manual_substream_uri"], entered)
+        self.assertIsNone(camera["substream_uri"])
+        self._probe(self.SUB)
+        CLIENT.get("/live")
+        self.assertEqual(self.started, [(f"{self.key}-sub", entered)])
+        self.assertEqual(self._save_connection()["manual_substream_uri"], entered)
+        self.assertEqual(self._save_connection(manual_substream_uri="http://x/y")["manual_substream_uri"], entered)
+        self.assertIsNone(self._save_connection(clear_manual_substream_uri="on")["manual_substream_uri"])
+
+
+class LiveDetectionsTests(unittest.TestCase):
+    def setUp(self):
+        _reset_database()
+        _login()
+        self.camera_ids = [_create_camera(), _create_camera()]
+        with database.connect(main.SETTINGS.database_path) as db:
+            for camera_id in self.camera_ids:
+                for key, source, active, raw in (
+                    ("ai_person", "local_ai", 1, '{"confidence": 0.9, "box": [0, 0, 1, 1]}'),
+                    ("ai_vehicle", "local_ai", 0, '{"box": [0, 0, 1, 1]}'),
+                    ("ai_animal", "local_ai", 1, "not json"),
+                    ("motion", "camera", 1, '{"box": [0, 0, 1, 1]}'),
+                ):
+                    db.execute(
+                        "INSERT INTO camera_detections(camera_id, detection_key, label, category, source, active, raw_value)"
+                        " VALUES (?, ?, ?, 'ai', ?, ?, ?)",
+                        (camera_id, key, key, source, active, raw),
+                    )
+
+    def _get(self):
+        ids = ",".join(str(camera_id) for camera_id in self.camera_ids)
+        return CLIENT.get(f"/api/live/detections?camera_ids={ids},x")
+
+    def test_returns_active_local_boxes_for_all_requested_cameras(self):
+        cameras = self._get().json()["cameras"]
+        self.assertEqual(set(cameras), {str(camera_id) for camera_id in self.camera_ids})
+        for boxes in cameras.values():
+            self.assertEqual([box["key"] for box in boxes], ["ai_person"])
+
+    def test_leaves_out_cameras_the_user_may_not_see(self):
+        allowed = self.camera_ids[1]
+        with patch.object(
+            database, "user_can_access_camera", side_effect=lambda _path, _user, _role, camera_id: camera_id == allowed
+        ):
+            self.assertEqual(list(self._get().json()["cameras"]), [str(allowed)])
+
+
 class LiveWallServerStartTests(unittest.TestCase):
     def setUp(self):
         _reset_database()
@@ -1192,13 +1372,14 @@ class LiveWallServerStartTests(unittest.TestCase):
 
     def test_live_wall_starts_streams_server_side_and_embeds_the_initial_state(self):
         with patch.object(main, "_start_live_item") as start_item, patch.object(
-            main.LIVE_MANAGER, "wait_until_ready", return_value=(True, "ready")
+            main.LIVE_MANAGER, "wait_until_ready"
         ) as wait_until_ready:
             response = CLIENT.get("/live")
 
         self.assertEqual(response.status_code, 200)
         start_item.assert_called_once()
-        wait_until_ready.assert_called_once()
+        wait_until_ready.assert_not_called()
+        self.assertIn(f"/cameras/{self.camera_id}/snapshot.jpg?cached=1", response.text)
         self.assertIn('data-live-initial-items', response.text)
         # Tile sizes reach the script as data; each tile can be enlarged and opens its own timeline.
         self.assertIn('data-column-span="1"', response.text)

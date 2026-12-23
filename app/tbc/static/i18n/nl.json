@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Alle camera's",
   "live.enlarge": "Camera vergroten",
   "live.saved_layout": "Opgeslagen indeling",
-  "live.saved_layout_short": "Standaard"
+  "live.saved_layout_short": "Standaard",
+  "camera.substream_url": "Substream-URL voor livetegels (optioneel)",
+  "camera.substream_detected": "Automatisch gevonden:",
+  "camera.substream_hint": "Kleine livetegels gebruiken deze stream met lagere resolutie. Het vergrote beeld en opnamen behouden de volledige kwaliteit.",
+  "camera.remove_substream_url": "Substream-URL verwijderen"
 }

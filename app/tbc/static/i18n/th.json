@@ -1348,5 +1348,9 @@
   "live.all_cameras": "กล้องทั้งหมด",
   "live.enlarge": "ขยายกล้อง",
   "live.saved_layout": "เลย์เอาต์ที่บันทึกไว้",
-  "live.saved_layout_short": "มาตรฐาน"
+  "live.saved_layout_short": "มาตรฐาน",
+  "camera.substream_url": "URL สตรีมย่อยสำหรับไทล์สด (ไม่บังคับ)",
+  "camera.substream_detected": "ตรวจพบอัตโนมัติ:",
+  "camera.substream_hint": "ไทล์สดขนาดเล็กใช้สตรีมความละเอียดต่ำนี้ ภาพที่ขยายและการบันทึกยังคงคุณภาพเต็ม",
+  "camera.remove_substream_url": "ลบ URL สตรีมย่อย"
 }

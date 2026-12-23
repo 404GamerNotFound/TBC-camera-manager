@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Всички камери",
   "live.enlarge": "Уголемяване на камерата",
   "live.saved_layout": "Запазено оформление",
-  "live.saved_layout_short": "Стандартно"
+  "live.saved_layout_short": "Стандартно",
+  "camera.substream_url": "URL на подпоток за плочките на живо (по избор)",
+  "camera.substream_detected": "Открит автоматично:",
+  "camera.substream_hint": "Малките плочки на живо използват този поток с по-ниска разделителна способност. Увеличената картина и записите запазват пълното качество.",
+  "camera.remove_substream_url": "Премахване на URL на подпотока"
 }

@@ -1348,5 +1348,9 @@
   "live.all_cameras": "همه دوربین‌ها",
   "live.enlarge": "بزرگ‌نمایی دوربین",
   "live.saved_layout": "چیدمان ذخیره‌شده",
-  "live.saved_layout_short": "پیش‌فرض"
+  "live.saved_layout_short": "پیش‌فرض",
+  "camera.substream_url": "نشانی جریان فرعی برای کاشی‌های زنده (اختیاری)",
+  "camera.substream_detected": "به‌طور خودکار شناسایی شد:",
+  "camera.substream_hint": "کاشی‌های کوچک زنده از این جریان با وضوح کمتر استفاده می‌کنند. تصویر بزرگ‌شده و ضبط‌ها کیفیت کامل را حفظ می‌کنند.",
+  "camera.remove_substream_url": "حذف نشانی جریان فرعی"
 }

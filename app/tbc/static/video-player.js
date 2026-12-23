@@ -13,6 +13,38 @@
     return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
   }
 
+  // One request per second covers every player on the page, and none are sent while
+  // the page is hidden.
+  const detectionPlayers = new Set();
+  let detectionTimer = null;
+
+  function scheduleDetectionPoll(delay) {
+    window.clearTimeout(detectionTimer);
+    detectionTimer = window.setTimeout(pollDetections, delay);
+  }
+
+  async function pollDetections() {
+    if (!detectionPlayers.size) return;
+    if (!document.hidden) {
+      const ids = [...new Set([...detectionPlayers].map((player) => String(player.detection.cameraId)))];
+      try {
+        const response = await fetch(tbcUrl(`/api/live/detections?camera_ids=${ids.join(",")}`), {
+          credentials: "same-origin",
+        });
+        if (response.ok) {
+          const { cameras } = await response.json();
+          detectionPlayers.forEach((player) => {
+            player._lastDetections = cameras[player.detection.cameraId] || [];
+            player._drawDetections(player._lastDetections);
+          });
+        }
+      } catch (error) {
+        // Tried again below.
+      }
+    }
+    scheduleDetectionPoll(1000);
+  }
+
   class TBCPlayer {
     constructor(video, options = {}) {
       this.video = video;
@@ -48,6 +80,7 @@
       if (isHls && window.Hls && window.Hls.isSupported()) {
         const hls = new window.Hls({ liveSyncDurationCount: 3, maxLiveSyncPlaybackRate: 1.2 });
         this.hls = hls;
+        if (this.options.mode === "live") this._recoverLive(hls, src);
         hls.loadSource(src);
         hls.attachMedia(video);
         if (this.options.autoplay) {
@@ -59,6 +92,26 @@
         video.src = src;
         if (this.options.autoplay) video.play().catch(() => {});
       }
+    }
+
+    // A live stream can restart while it is being watched: after a camera failure, or
+    // because the server stopped it while this computer was asleep. The new stream counts
+    // its segments from zero, which hls.js cannot join onto the old one, so load it afresh.
+    _recoverLive(hls, src) {
+      let newest = -1;
+      const reload = (delay) => {
+        window.clearTimeout(this._reloadTimer);
+        this._reloadTimer = window.setTimeout(() => {
+          if (this.hls === hls) this.load(src, { transport: "hls" });
+        }, delay);
+      };
+      hls.on(window.Hls.Events.LEVEL_LOADED, (_event, { details }) => {
+        if (details.endSN < newest) reload(0);
+        newest = details.endSN;
+      });
+      hls.on(window.Hls.Events.ERROR, (_event, data) => {
+        if (data.fatal) reload(3000);
+      });
     }
 
     async _loadWebrtc(offerUrl) {
@@ -125,6 +178,7 @@
     }
 
     destroy() {
+      window.clearTimeout(this._reloadTimer);
       this._teardownHls();
       this._teardownWebrtc();
       this._clearPtzHold();
@@ -334,33 +388,16 @@
       this.shell.appendChild(canvas);
       this._detectionCanvas = canvas;
       this._lastDetections = [];
-      const poll = () => this._pollDetections();
-      poll();
-      this._detectionTimer = window.setInterval(poll, 1000);
       this._detectionResizeHandler = () => this._drawDetections(this._lastDetections);
       window.addEventListener("resize", this._detectionResizeHandler);
+      detectionPlayers.add(this);
+      if (detectionPlayers.size === 1) scheduleDetectionPoll(0);
     }
 
     _stopDetectionOverlay() {
-      if (this._detectionTimer) window.clearInterval(this._detectionTimer);
-      this._detectionTimer = null;
+      detectionPlayers.delete(this);
       if (this._detectionResizeHandler) window.removeEventListener("resize", this._detectionResizeHandler);
       this._detectionResizeHandler = null;
-    }
-
-    async _pollDetections() {
-      if (!this.detection || !this.detection.cameraId) return;
-      try {
-        const response = await fetch(tbcUrl(`/api/cameras/${this.detection.cameraId}/detections/live`), {
-          credentials: "same-origin",
-        });
-        if (!response.ok) return;
-        const data = await response.json();
-        this._lastDetections = (data && data.detections) || [];
-      } catch (error) {
-        return;
-      }
-      this._drawDetections(this._lastDetections);
     }
 
     _drawDetections(detections) {

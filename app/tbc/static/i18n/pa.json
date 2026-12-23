@@ -1348,5 +1348,9 @@
   "live.all_cameras": "ਸਾਰੇ ਕੈਮਰੇ",
   "live.enlarge": "ਕੈਮਰਾ ਵੱਡਾ ਕਰੋ",
   "live.saved_layout": "ਸੰਭਾਲਿਆ ਲੇਆਉਟ",
-  "live.saved_layout_short": "ਮਿਆਰੀ"
+  "live.saved_layout_short": "ਮਿਆਰੀ",
+  "camera.substream_url": "ਲਾਈਵ ਟਾਈਲਾਂ ਲਈ ਸਬਸਟ੍ਰੀਮ URL (ਵਿਕਲਪਿਕ)",
+  "camera.substream_detected": "ਆਪਣੇ ਆਪ ਲੱਭਿਆ:",
+  "camera.substream_hint": "ਛੋਟੀਆਂ ਲਾਈਵ ਟਾਈਲਾਂ ਘੱਟ ਰੈਜ਼ੋਲਿਊਸ਼ਨ ਵਾਲੀ ਇਹ ਸਟ੍ਰੀਮ ਵਰਤਦੀਆਂ ਹਨ। ਵੱਡੀ ਕੀਤੀ ਤਸਵੀਰ ਅਤੇ ਰਿਕਾਰਡਿੰਗਾਂ ਪੂਰੀ ਗੁਣਵੱਤਾ ਰੱਖਦੀਆਂ ਹਨ।",
+  "camera.remove_substream_url": "ਸਬਸਟ੍ਰੀਮ URL ਹਟਾਓ"
 }

@@ -86,7 +86,7 @@ from .heatmap import centroid_to_cell
 from .health import run_health_checks
 from .go2rtc import Go2rtcManager
 from .homekit import MAX_HOMEKIT_CAMERAS, HomeKitManager
-from .live import LiveManager, redact_rtsp_credentials, stream_uri_for
+from .live import SUBSTREAM_SUFFIX, LiveManager, redact_rtsp_credentials, stream_uri_for, substream_uri_for
 from .maintenance import apply_cleanup
 from .mcp_server import build_mcp_app
 from .plugin_sources import (
@@ -578,6 +578,7 @@ async def _lifespan(_app: FastAPI):
     asyncio.create_task(_camera_event_supervisor())
     asyncio.create_task(_health_loop())
     asyncio.create_task(_cleanup_loop())
+    asyncio.create_task(_live_idle_loop())
     asyncio.create_task(_backup_schedule_loop())
     asyncio.create_task(_snapshot_loop())
     asyncio.create_task(_continuous_recording_loop())
@@ -623,6 +624,7 @@ async def _lifespan(_app: FastAPI):
     yield
 
     await MCP_SESSION_MANAGER_CM.__aexit__(None, None, None)
+    await asyncio.to_thread(LIVE_MANAGER.stop_all)
     await asyncio.to_thread(GO2RTC_MANAGER.stop)
     await asyncio.to_thread(HOMEKIT_MANAGER.stop)
 
@@ -918,6 +920,7 @@ async def _refresh_camera(camera_id: int):
         firmware=snapshot.firmware,
         serial=snapshot.serial,
         stream_uri=snapshot.stream_uri,
+        substream_uri=getattr(snapshot, "substream_uri", None),
         metrics=snapshot.metrics,
     )
     database.insert_camera_health_sample(
@@ -1699,6 +1702,17 @@ async def _health_loop() -> None:
         await asyncio.sleep(300)
 
 
+async def _live_idle_loop() -> None:
+    while True:
+        await asyncio.sleep(15)
+        try:
+            stopped = await asyncio.to_thread(LIVE_MANAGER.stop_idle)
+            if stopped:
+                LOGGER.info("Stopped live streams nobody is watching: %s", ", ".join(stopped))
+        except Exception:
+            LOGGER.exception("Checking for unused live streams failed")
+
+
 async def _cleanup_loop() -> None:
     await asyncio.sleep(60)
     while True:
@@ -1932,6 +1946,7 @@ def _timeline_payload(request: Request, rows: Any) -> list[dict[str, Any]]:
 
 
 def _require_live_key_access(request: Request, live_key: str):
+    live_key = live_key.removesuffix(SUBSTREAM_SUFFIX)
     if live_key.startswith("camera-"):
         try:
             camera_id = int(live_key.split("-", 1)[1])
@@ -1999,6 +2014,8 @@ def _live_items_for_user(user: dict[str, Any]) -> list[dict[str, Any]]:
                     "control_channel": 0,
                     "ptz_supported": _control_ptz_supported(camera, camera_id, channel=0),
                     "stream_uri": stream_uri_for(camera),
+                    "substream_uri": substream_uri_for(camera),
+                    "camera_preview": True,
                 }
             )
             continue
@@ -2022,6 +2039,9 @@ def _live_items_for_user(user: dict[str, Any]) -> list[dict[str, Any]]:
                     "control_channel": channel_index,
                     "ptz_supported": _control_ptz_supported(camera, camera_id, channel=channel_index),
                     "stream_uri": stream_uri_for(camera, channel),
+                    "substream_uri": substream_uri_for(camera, channel, only_channel=single_channel),
+                    # Preview images exist per camera, so they only match a single channel.
+                    "camera_preview": single_channel,
                 }
             )
     layout = database.get_live_layout(SETTINGS.database_path)
@@ -2037,33 +2057,86 @@ def _live_items_for_user(user: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _live_item_for_key(user: dict[str, Any], live_key: str) -> dict[str, Any] | None:
+    live_key = live_key.removesuffix(SUBSTREAM_SUFFIX)
     for item in _live_items_for_user(user):
         if item["key"] == live_key:
             return item
     return None
 
 
-async def _start_live_items_limited(items: list[dict[str, Any]]) -> None:
-    """Start several live items at once, capped by LIVE_START_SEMAPHORE so a
+async def _start_live_items_limited(streams: list[tuple[dict[str, Any], str]]) -> None:
+    """Start several live streams (item and stream key) at once, capped by LIVE_START_SEMAPHORE so a
     large fleet doesn't spawn one ffmpeg process per camera in a single burst.
     """
-    async def _start_one(item: dict[str, Any]) -> None:
+    async def _start_one(item: dict[str, Any], live_key: str) -> None:
         async with LIVE_START_SEMAPHORE:
-            await asyncio.to_thread(_start_live_item, item)
+            await asyncio.to_thread(_start_live_item, item, live_key)
 
-    await asyncio.gather(*(_start_one(item) for item in items))
+    await asyncio.gather(*(_start_one(item, live_key) for item, live_key in streams))
 
 
-def _start_live_item(item: dict[str, Any]) -> None:
-    stream_uri = item.get("stream_uri")
+# Cameras whose low-resolution stream failed: their tiles use the main stream until
+# the given time (monotonic), then the small stream gets another chance.
+SUBSTREAM_RETRY_SECONDS = 600
+_SUBSTREAM_PAUSED_UNTIL: dict[str, float] = {}
+
+
+def _live_tile_key(item: dict[str, Any]) -> str:
+    """The stream a small tile shows: the low-resolution one if the camera has it."""
+    live_key = str(item["key"])
+    if item.get("substream_uri") and _monotonic() >= _SUBSTREAM_PAUSED_UNTIL.get(live_key, 0):
+        return live_key + SUBSTREAM_SUFFIX
+    return live_key
+
+
+def _live_stream_uri(item: dict[str, Any], live_key: str) -> str | None:
+    return item.get("substream_uri" if live_key.endswith(SUBSTREAM_SUFFIX) else "stream_uri")
+
+
+def _start_live_item(item: dict[str, Any], live_key: str) -> None:
+    stream_uri = _live_stream_uri(item, live_key)
     if not stream_uri:
-        LIVE_MANAGER.note(str(item["key"]), "No stream is known for live view")
+        LIVE_MANAGER.note(live_key, "No stream is known for live view")
         return
     try:
-        LIVE_MANAGER.start(str(item["key"]), str(stream_uri))
+        LIVE_MANAGER.start(live_key, str(stream_uri))
     except Exception as exc:
-        LOGGER.exception("Live stream %s could not be started", item["key"])
-        LIVE_MANAGER.note(str(item["key"]), f"Live stream could not be started: {exc}")
+        LOGGER.exception("Live stream %s could not be started", live_key)
+        LIVE_MANAGER.note(live_key, f"Live stream could not be started: {exc}")
+
+
+async def _keep_live_items_running(items: list[dict[str, Any]], large: set[str]) -> None:
+    """Called while someone watches the live wall. `large` are the keys of the items
+    shown so big that they need the main stream instead of the low-resolution one."""
+    due: list[tuple[dict[str, Any], str]] = []
+    for item in items:
+        if not item.get("stream_uri"):
+            continue
+        live_key = str(item["key"])
+        tile_key = _live_tile_key(item)
+        if tile_key != live_key and live_key in large:
+            LIVE_MANAGER.touch(live_key)
+            status = LIVE_MANAGER.status(live_key)
+            if status == "running":
+                # The small stream is not visible: let it end as unused.
+                continue
+            if status == "stopped" or LIVE_MANAGER.should_retry(live_key):
+                due.append((item, live_key))
+        LIVE_MANAGER.touch(tile_key)
+        # A low-resolution stream found while the wall is open was never started.
+        found_later = tile_key != live_key and not LIVE_MANAGER.ever_started(tile_key)
+        if LIVE_MANAGER.claim_resume(tile_key) or found_later:
+            due.append((item, tile_key))
+    await _start_live_items_limited(due)
+
+
+def _reset_live_streams(camera_id: int) -> None:
+    """After an address or password changed, running streams still use the old one."""
+    channels = database.list_camera_channels(SETTINGS.database_path, camera_id)
+    for live_key in [f"camera-{camera_id}", *(f"channel-{channel['id']}" for channel in channels)]:
+        _SUBSTREAM_PAUSED_UNTIL.pop(live_key, None)
+        LIVE_MANAGER.reset(live_key)
+        LIVE_MANAGER.reset(live_key + SUBSTREAM_SUFFIX)
 
 
 def _live_item_payload(request: Request, item: dict[str, Any]) -> dict[str, Any]:
@@ -2075,29 +2148,51 @@ def _live_item_payload(request: Request, item: dict[str, Any]) -> dict[str, Any]
     # status()/message() but nothing ever called start() again. Retrying here,
     # rate-limited by LiveManager.should_retry's cooldown, means a stream that
     # can recover does so on its own within one cooldown window.
-    if has_stream and LIVE_MANAGER.should_retry(live_key):
-        _start_live_item(item)
-    live_status = LIVE_MANAGER.status(live_key) if has_stream else "missing"
-    message = LIVE_MANAGER.message(live_key)
-    if live_status == "running" and message.startswith("Starting live stream"):
-        message = ""
-    if not has_stream and not message:
-        message = "No stream is known for live view"
+    tile_key = _live_tile_key(item)
+    if tile_key != live_key and LIVE_MANAGER.status(tile_key) == "failed":
+        LOGGER.warning("Low-resolution stream %s failed, its tile uses the main stream for now", tile_key)
+        _SUBSTREAM_PAUSED_UNTIL[live_key] = _monotonic() + SUBSTREAM_RETRY_SECONDS
+        LIVE_MANAGER.reset(tile_key)
+        tile_key = live_key
+        _start_live_item(item, live_key)
+    if has_stream and tile_key == live_key and LIVE_MANAGER.should_retry(live_key):
+        _start_live_item(item, live_key)
     # These two URLs are returned in JSON API responses too, not only
     # rendered into a template - the ingress middleware only rewrites
     # response headers (Location/Set-Cookie), so a JSON body value needs the
     # prefix baked in here instead.
     prefix = request.state.ingress_prefix
+
+    def stream_fields(key: str) -> dict[str, Any]:
+        live_status = LIVE_MANAGER.status(key) if has_stream else "missing"
+        message = LIVE_MANAGER.message(key)
+        if live_status == "running" and message.startswith("Starting live stream"):
+            message = ""
+        if not has_stream and not message:
+            message = "No stream is known for live view"
+        return {
+            "stream_key": key,
+            "status": live_status,
+            "message": message,
+            "playlist_url": f"{prefix}/live/{key}/index.m3u8",
+            "webrtc_offer_url": f"{prefix}/live/{key}/webrtc/offer",
+        }
+
     return {
+        # The main stream, and in "tile" the one for a small picture. Both are the
+        # same for a camera without a low-resolution stream.
+        **stream_fields(live_key),
+        "tile": stream_fields(tile_key),
         "key": live_key,
         "name": item["name"],
         "subtitle": item["subtitle"],
         "kind": item["kind"],
-        "status": live_status,
-        "message": message,
-        "playlist_url": f"{prefix}/live/{live_key}/index.m3u8",
+        "preview_url": (
+            f"{prefix}/cameras/{item['camera_id']}/snapshot.jpg?cached=1"
+            if has_stream and item.get("camera_preview")
+            else None
+        ),
         "webrtc_available": has_stream and GO2RTC_MANAGER.status() == "running",
-        "webrtc_offer_url": f"{prefix}/live/{live_key}/webrtc/offer",
         "camera_id": item.get("camera_id"),
         "control_channel": item.get("control_channel", 0),
         "ptz_supported": bool(item.get("ptz_supported")),

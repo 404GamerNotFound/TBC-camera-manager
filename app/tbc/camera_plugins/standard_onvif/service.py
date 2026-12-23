@@ -80,7 +80,14 @@ async def probe_camera(camera: dict[str, Any]) -> CameraSnapshot:
         stream_uri=stream_uri,
         detections=catalog_rows(onvif_probe.event_detection_keys),
         channels=_channels_for(onvif_probe, camera),
+        substream_uri=_substream_uri(onvif_probe.stream_profiles[0], camera) if onvif_probe.stream_profiles else None,
     )
+
+
+def _substream_uri(profile: Any, camera: dict[str, Any]) -> str | None:
+    if not profile.substream_uri:
+        return None
+    return rtsp_uri_with_credentials(profile.substream_uri, camera["username"], camera["password"])
 
 
 def _channels_for(onvif_probe: Any, camera: dict[str, Any]) -> list[dict[str, Any]]:
@@ -96,6 +103,7 @@ def _channels_for(onvif_probe: Any, camera: dict[str, Any]) -> list[dict[str, An
             "channel_index": index,
             "name": f"Lens {index + 1}",
             "stream_uri": rtsp_uri_with_credentials(profile.uri, camera["username"], camera["password"]),
+            "substream_uri": _substream_uri(profile, camera),
         }
         for index, profile in enumerate(onvif_probe.stream_profiles)
     ]

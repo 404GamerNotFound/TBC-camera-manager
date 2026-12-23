@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Alle Kameras",
   "live.enlarge": "Kamera vergrößern",
   "live.saved_layout": "Gespeichertes Layout",
-  "live.saved_layout_short": "Standard"
+  "live.saved_layout_short": "Standard",
+  "camera.substream_url": "Substream-URL für Live-Kacheln (optional)",
+  "camera.substream_detected": "Automatisch erkannt:",
+  "camera.substream_hint": "Kleine Live-Kacheln nutzen diesen Stream mit geringerer Auflösung. Das vergrößerte Bild und Aufnahmen behalten die volle Qualität.",
+  "camera.remove_substream_url": "Substream-URL entfernen"
 }

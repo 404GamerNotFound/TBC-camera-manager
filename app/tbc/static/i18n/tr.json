@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Tüm kameralar",
   "live.enlarge": "Kamerayı büyüt",
   "live.saved_layout": "Kayıtlı düzen",
-  "live.saved_layout_short": "Standart"
+  "live.saved_layout_short": "Standart",
+  "camera.substream_url": "Canlı kutucuklar için alt akış URL'si (isteğe bağlı)",
+  "camera.substream_detected": "Otomatik algılandı:",
+  "camera.substream_hint": "Küçük canlı kutucuklar bu düşük çözünürlüklü akışı kullanır. Büyütülen görüntü ve kayıtlar tam kaliteyi korur.",
+  "camera.remove_substream_url": "Alt akış URL'sini kaldır"
 }

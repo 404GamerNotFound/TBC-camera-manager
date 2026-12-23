@@ -1348,5 +1348,9 @@
   "live.all_cameras": "সব ক্যামেরা",
   "live.enlarge": "ক্যামেরা বড় করুন",
   "live.saved_layout": "সংরক্ষিত লেআউট",
-  "live.saved_layout_short": "ডিফল্ট"
+  "live.saved_layout_short": "ডিফল্ট",
+  "camera.substream_url": "লাইভ টাইলের জন্য সাবস্ট্রিম URL (ঐচ্ছিক)",
+  "camera.substream_detected": "স্বয়ংক্রিয়ভাবে শনাক্ত:",
+  "camera.substream_hint": "ছোট লাইভ টাইলগুলো এই কম রেজোলিউশনের স্ট্রিম ব্যবহার করে। বড় করা ছবি ও রেকর্ডিং পূর্ণ মান বজায় রাখে।",
+  "camera.remove_substream_url": "সাবস্ট্রিম URL সরান"
 }

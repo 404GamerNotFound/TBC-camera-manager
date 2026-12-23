@@ -1348,5 +1348,9 @@
   "live.all_cameras": "Tutte le telecamere",
   "live.enlarge": "Ingrandisci telecamera",
   "live.saved_layout": "Layout salvato",
-  "live.saved_layout_short": "Standard"
+  "live.saved_layout_short": "Standard",
+  "camera.substream_url": "URL del substream per i riquadri live (facoltativo)",
+  "camera.substream_detected": "Rilevato automaticamente:",
+  "camera.substream_hint": "I riquadri live piccoli usano questo flusso a risoluzione inferiore. L'immagine ingrandita e le registrazioni mantengono la qualità completa.",
+  "camera.remove_substream_url": "Rimuovi URL del substream"
 }

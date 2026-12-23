@@ -22,6 +22,11 @@ class LiveManager:
     # ffmpeg process relaunched every single ~3s status poll, forever.
     RETRY_COOLDOWN_SECONDS = 15.0
 
+    # A stream nobody has requested anything from for this long is stopped. Above
+    # one minute because browsers slow the timers of background tabs down to one
+    # run per minute, and such a tab may still be playing.
+    IDLE_SECONDS = 90.0
+
     def __init__(self, live_path: str) -> None:
         self.live_path = Path(live_path)
         self._processes: dict[str, subprocess.Popen] = {}
@@ -41,18 +46,75 @@ class LiveManager:
         # Tracks what a running composite (Birdseye) stream was last built from -
         # see start_composite()'s docstring.
         self._signatures: dict[str, str] = {}
+        # Page requests, player requests and the idle check run in different
+        # threads; without the lock two of them could each launch an ffmpeg.
+        self._lock = threading.RLock()
+        self._last_used: dict[str, float] = {}
+        self._idle_stopped: set[str] = set()
 
     def start(self, key: str, stream_uri: str) -> Path:
         if shutil.which("ffmpeg") is None:
             raise RuntimeError("ffmpeg is not installed")
         playlist = self.playlist_path(key)
-        process = self._processes.get(key)
-        if process and process.poll() is None and playlist.exists():
-            return playlist
-        command = _live_ffmpeg_command(stream_uri, self._segment_pattern(key), playlist)
-        safe_stream_uri = redact_rtsp_credentials(stream_uri)
-        self._launch(key, command, f"Starting live stream {key}: {safe_stream_uri}", stream_uri)
+        with self._lock:
+            self.touch(key)
+            if self._is_up(key):
+                return playlist
+            command = _live_ffmpeg_command(stream_uri, self._segment_pattern(key), playlist)
+            safe_stream_uri = redact_rtsp_credentials(stream_uri)
+            self._launch(key, command, f"Starting live stream {key}: {safe_stream_uri}", stream_uri)
         return playlist
+
+    def _is_up(self, key: str) -> bool:
+        """Whether the stream runs, or was launched so recently that it may still
+        be connecting. Launching it again then would only throw that work away."""
+        process = self._processes.get(key)
+        if process is None or process.poll() is not None:
+            return False
+        if self.playlist_path(key).exists():
+            return True
+        launched = self._last_start_attempt.get(key)
+        return launched is not None and time.monotonic() - launched < self.RETRY_COOLDOWN_SECONDS
+
+    def touch(self, key: str) -> None:
+        """Marks the stream as being watched right now, see stop_idle()."""
+        self._last_used[key] = time.monotonic()
+
+    def stop_idle(self) -> list[str]:
+        """Stops every running stream that nobody has used for IDLE_SECONDS."""
+        with self._lock:
+            now = time.monotonic()
+            idle = [
+                key
+                for key, process in self._processes.items()
+                if process.poll() is None and now - self._last_used.setdefault(key, now) >= self.IDLE_SECONDS
+            ]
+            for key in idle:
+                self.reset(key)
+        return idle
+
+    def reset(self, key: str) -> None:
+        """Ends the stream until someone needs it again, see claim_resume()."""
+        with self._lock:
+            self.stop(key)
+            self._idle_stopped.add(key)
+
+    def claim_resume(self, key: str) -> bool:
+        """True exactly once for a stream that stop_idle() ended: the caller then
+        starts it again. Streams someone stopped on purpose are never claimed."""
+        with self._lock:
+            if key not in self._idle_stopped:
+                return False
+            self._idle_stopped.discard(key)
+            return True
+
+    def ever_started(self, key: str) -> bool:
+        return key in self._last_start_attempt
+
+    def stop_all(self) -> None:
+        with self._lock:
+            for key in list(self._processes):
+                self.stop(key)
 
     def start_composite(
         self,
@@ -75,20 +137,21 @@ class LiveManager:
         if shutil.which("ffmpeg") is None:
             raise RuntimeError("ffmpeg is not installed")
         playlist = self.playlist_path(key)
-        process = self._processes.get(key)
-        if process and process.poll() is None and playlist.exists() and self._signatures.get(key) == signature:
-            return playlist
-        command = _composite_ffmpeg_command(
-            sources,
-            self._segment_pattern(key),
-            playlist,
-            columns=columns,
-            tile_width=tile_width,
-            tile_height=tile_height,
-            fps=fps,
-        )
-        self._signatures[key] = signature
-        self._launch(key, command, f"Starting composite stream {key} from {len(sources)} source(s)", None)
+        with self._lock:
+            self.touch(key)
+            if self._is_up(key) and self._signatures.get(key) == signature:
+                return playlist
+            command = _composite_ffmpeg_command(
+                sources,
+                self._segment_pattern(key),
+                playlist,
+                columns=columns,
+                tile_width=tile_width,
+                tile_height=tile_height,
+                fps=fps,
+            )
+            self._signatures[key] = signature
+            self._launch(key, command, f"Starting composite stream {key} from {len(sources)} source(s)", None)
         return playlist
 
     def _segment_pattern(self, key: str) -> Path:
@@ -129,6 +192,7 @@ class LiveManager:
         return last_attempt is None or (time.monotonic() - last_attempt) >= self.RETRY_COOLDOWN_SECONDS
 
     def stop(self, key: str) -> None:
+        self._idle_stopped.discard(key)
         process = self._processes.pop(key, None)
         if process and process.poll() is None:
             self._stopping.add(key)
@@ -261,6 +325,20 @@ def stream_uri_for(camera: dict[str, Any], channel: dict[str, Any] | None = None
     if channel and channel.get("stream_uri"):
         return str(channel["stream_uri"])
     return str(camera["stream_uri"]) if camera.get("stream_uri") else None
+
+
+# A camera's low-resolution stream runs under the key of its main stream plus this.
+SUBSTREAM_SUFFIX = "-sub"
+
+
+def substream_uri_for(
+    camera: dict[str, Any], channel: dict[str, Any] | None = None, *, only_channel: bool = True
+) -> str | None:
+    """The low-resolution stream for small tiles, if there is one. The address an
+    admin entered belongs to the camera, so it is ignored for one of several channels."""
+    source = channel if channel and channel.get("stream_uri") else camera
+    uri = (camera.get("manual_substream_uri") if only_channel else None) or source.get("substream_uri")
+    return str(uri) if uri and uri != stream_uri_for(camera, channel) else None
 
 
 def redact_rtsp_credentials(value: str) -> str:

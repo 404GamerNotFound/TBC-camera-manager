@@ -77,6 +77,19 @@ movement (PTZ), sound, and the player controls are available on the enlarged cam
 includes the enlarged camera, so the view can be bookmarked. The clock symbol on a tile opens that
 camera's timeline.
 
+Until a stream delivers its first picture, the tile shows the camera's last preview image. Streams
+only run while someone is watching: a wall in a hidden tab ends its players after 30 seconds, and
+the server stops a stream about 90 seconds after its last viewer. It starts again automatically.
+
+Small tiles use the camera's low-resolution stream (substream) if it has one, which saves bandwidth
+and decoding work on walls with many cameras. The enlarged camera, and tiles that are shown about
+as large, switch to the full-quality stream as soon as it is ready. ONVIF cameras report their
+substream when they are checked; existing cameras get it with their next check. For other cameras,
+an administrator can enter the address under **Connection** as **Substream URL for live tiles**;
+an address entered there takes precedence over a detected one. If the substream fails, the tile
+uses the main stream and tries the substream again after ten minutes. Recordings, detection,
+snapshots, and Birdseye always use the main stream.
+
 Two transports can be available:
 
 - **HLS** works through the normal TBC web port and tolerates unstable connections through
@@ -99,7 +112,8 @@ An administrator selects which cameras are included (up to 16), the grid column 
 frame rate, then enables it under **Birdseye → Settings**. Because compositing continuously decodes
 and re-encodes every included camera instead of passing codecs through unchanged like Live view
 does, it is off by default and should only include the cameras actually needed on the target
-display. Full-screen mode works the same way as Live view.
+display. Full-screen mode works the same way as Live view. The mosaic also stops when nobody watches
+it; a player that opens its address afterwards waits a few seconds until it is running again.
 
 **Playback** (reached via the "Playback" button on the Birdseye page) scrubs recordings from the
 same selected cameras (up to 9) together on one shared timeline for a chosen day, instead of the
