@@ -22,6 +22,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import __version__, backup, database, mqtt
 from .ingress import IngressPathMiddleware
+from .asset_compression import AssetCompressionMiddleware
 from .api_common import (
     api_auth_error,
 )
@@ -80,6 +81,8 @@ from .detection.recognition import (
 )
 from .detection.backend import Detection
 from .detection.supervisor import detection_supervisor
+from .detection.zones import box_centroid
+from .heatmap import centroid_to_cell
 from .health import run_health_checks
 from .go2rtc import Go2rtcManager
 from .homekit import MAX_HOMEKIT_CAMERAS, HomeKitManager
@@ -223,6 +226,7 @@ app.add_middleware(
 # emitted, and so it sets scope["root_path"]/state before SessionMiddleware
 # or any route runs.
 app.add_middleware(IngressPathMiddleware)
+app.add_middleware(AssetCompressionMiddleware)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 
@@ -315,6 +319,9 @@ SNAPSHOT_SEMAPHORE = asyncio.Semaphore(2)
 # camera all at once (CPU/network spike); this caps how many stream starts run
 # concurrently, mirroring SNAPSHOT_SEMAPHORE above.
 LIVE_START_SEMAPHORE = asyncio.Semaphore(4)
+# How many devices the background poll probes at once, so an unreachable camera
+# running into its timeout doesn't hold up the status of every camera after it.
+POLL_MAX_CONCURRENT_DEVICES = 4
 CONTROL_STATE_CACHE: dict[int, dict[str, Any]] = {}
 # Tracks (camera_id, channel) probes currently in flight and, after a failed
 # attempt, the earliest time a new one may start. Without this, every page that
@@ -438,12 +445,25 @@ def _audio_detection_backend_factory(settings: dict[str, Any]):
     )
 
 
+def _record_heatmap_points(camera_id: int, detections: list[Detection]) -> None:
+    if not detections:
+        return
+    cells = []
+    for detection in detections:
+        cx, cy = box_centroid(detection.box)
+        cell_x, cell_y = centroid_to_cell(cx, cy)
+        cells.append((detection.detection_key, cell_x, cell_y))
+    day = date.today().isoformat()
+    database.increment_heatmap_cells(SETTINGS.database_path, camera_id, day, cells)
+
+
 def _process_frame_detections(camera_id: int, frame: Any, detections: list[Detection]) -> None:
     """Fired once per processed frame that has at least one filtered detection (see
     detection.supervisor._run_worker_once). Fans out qualifying person/vehicle detections to
     face/plate recognition in "live" mode - fire-and-forget via asyncio.create_task so a slow
     first-time model download or a slow inference pass never stalls that camera's detection loop.
     """
+    _record_heatmap_points(camera_id, detections)
     relevant = [
         detection
         for detection in detections
@@ -899,6 +919,14 @@ async def _refresh_camera(camera_id: int):
         serial=snapshot.serial,
         stream_uri=snapshot.stream_uri,
         metrics=snapshot.metrics,
+    )
+    database.insert_camera_health_sample(
+        SETTINGS.database_path,
+        camera_id,
+        status=snapshot.status,
+        cpu_percent=snapshot.metrics.get("cpu_used"),
+        codec_rate=snapshot.metrics.get("codec_rate"),
+        net_throughput=snapshot.metrics.get("net_throughput"),
     )
     if camera_module.supports(CameraCapability.CHANNELS) and snapshot.channels:
         database.upsert_camera_channels(SETTINGS.database_path, camera_id, snapshot.channels)
@@ -1445,17 +1473,37 @@ def _rewrite_playlist_with_auth(playlist_text: str, *, base_url: str, camera_id:
     return "\n".join(rewritten_lines) + "\n"
 
 
+async def _poll_cameras(cameras: list[dict[str, Any]]) -> None:
+    """Refresh all enabled cameras, several devices at a time.
+
+    Cameras sharing a host (e.g. channels of one NVR added individually) are still
+    probed one after another - most devices only accept one ONVIF/vendor-API session
+    at a time. Cameras without a host are grouped by module for the same reason.
+    """
+    devices: dict[str, list[int]] = {}
+    for camera in cameras:
+        if int(camera.get("enabled") or 0) != 1:
+            continue
+        host = str(camera.get("host") or "").strip().lower()
+        devices.setdefault(host or f"module:{camera.get('module_key')}", []).append(int(camera["id"]))
+    semaphore = asyncio.Semaphore(POLL_MAX_CONCURRENT_DEVICES)
+
+    async def refresh_device(camera_ids: list[int]) -> None:
+        async with semaphore:
+            for camera_id in camera_ids:
+                try:
+                    await _refresh_camera(camera_id)
+                except Exception:
+                    LOGGER.exception("Background refresh failed for camera %s", camera_id)
+
+    await asyncio.gather(*(refresh_device(camera_ids) for camera_ids in devices.values()))
+
+
 async def _poll_loop() -> None:
     await asyncio.sleep(5)
     while True:
         try:
-            for camera in database.list_cameras(SETTINGS.database_path):
-                if int(camera.get("enabled") or 0) != 1:
-                    continue
-                try:
-                    await _refresh_camera(int(camera["id"]))
-                except Exception:
-                    LOGGER.exception("Background refresh failed for camera %s", camera.get("id"))
+            await _poll_cameras(database.list_cameras(SETTINGS.database_path))
             for account in database.list_network_accounts(SETTINGS.database_path):
                 if int(account.get("enabled") or 0) != 1:
                     continue
@@ -1644,7 +1692,7 @@ async def _health_loop() -> None:
             if new_events:
                 last_health_event_id = max(int(event["id"]) for event in new_events)
                 if not first_run:
-                    _notify_health_events(new_events)
+                    await asyncio.to_thread(_notify_health_events, new_events)
             first_run = False
         except Exception:
             LOGGER.exception("Health checks failed")
@@ -1657,7 +1705,8 @@ async def _cleanup_loop() -> None:
         try:
             deleted = await asyncio.to_thread(apply_cleanup, SETTINGS.database_path)
             if deleted:
-                notify_event(
+                await asyncio.to_thread(
+                    notify_event,
                     SETTINGS.database_path,
                     event_type="cleanup_finished",
                     title="TBC: Cleanup",
@@ -1666,6 +1715,11 @@ async def _cleanup_loop() -> None:
                 )
         except Exception:
             LOGGER.exception("Retention cleanup failed")
+        try:
+            await asyncio.to_thread(database.prune_camera_health_samples, SETTINGS.database_path)
+            await asyncio.to_thread(database.prune_detection_heatmap, SETTINGS.database_path)
+        except Exception:
+            LOGGER.exception("Health/heatmap history cleanup failed")
         await asyncio.sleep(3600)
 
 
@@ -2441,6 +2495,7 @@ from .routers import (  # noqa: E402 - deliberately last, see comment above
     recordings,
     retention,
     settings,
+    site_map,
     storage,
     users,
 )
@@ -2463,5 +2518,6 @@ app.include_router(plugins.router)
 app.include_router(recordings.router)
 app.include_router(retention.router)
 app.include_router(settings.router)
+app.include_router(site_map.router)
 app.include_router(storage.router)
 app.include_router(users.router)

@@ -8,7 +8,6 @@ import tempfile
 import zipfile
 from io import BytesIO
 from pathlib import Path, PurePosixPath
-from typing import Any
 
 from .base import ThemeManifest, ThemePackage
 
@@ -122,7 +121,6 @@ def install_theme_archive(archive: bytes, external_path: str) -> ThemePackage:
                 raise ThemePackageError("The design archive does not contain the stylesheet specified in the manifest")
             if (builtin_themes_path() / manifest.key).exists():
                 raise ThemePackageError("Built-in designs cannot be overwritten")
-            package = ThemePackage(manifest=manifest, path=staging, builtin=False)
             target = root / manifest.key
             backup = root / f".{manifest.key}.backup"
             if backup.exists():

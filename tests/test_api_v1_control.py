@@ -16,6 +16,7 @@ cannot be safely re-entered after being torn down.
 """
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -33,6 +34,7 @@ from urllib.parse import urlsplit
 _TMP_ROOT = tempfile.mkdtemp(prefix="tbc-api-control-test-")
 os.environ.setdefault("TBC_DATABASE_PATH", os.path.join(_TMP_ROOT, "tbc.sqlite3"))
 os.environ.setdefault("TBC_DASHBOARD_SNAPSHOTS_PATH", os.path.join(_TMP_ROOT, "dashboard-snapshots"))
+os.environ.setdefault("TBC_SITE_MAP_PATH", os.path.join(_TMP_ROOT, "site-map"))
 os.environ.setdefault("TBC_CAMERA_MODULES_PATH", os.path.join(_TMP_ROOT, "camera-modules"))
 os.environ.setdefault("TBC_THEME_MODULES_PATH", os.path.join(_TMP_ROOT, "design-themes"))
 os.environ.setdefault("TBC_CLOUD_MODULES_PATH", os.path.join(_TMP_ROOT, "cloud-modules"))
@@ -47,6 +49,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.tbc import database, main  # noqa: E402
 from app.tbc.cloud_modules import CloudAccountField, CloudAccountFieldType  # noqa: E402
 from app.tbc.plugin_requirements import PluginRequirementsInstallError  # noqa: E402
+from app.tbc.routers import recordings as recordings_router  # noqa: E402
 
 TOKEN_PATTERN = re.compile(r"tbc_[A-Za-z0-9_-]{20,}")
 
@@ -121,6 +124,49 @@ def _create_camera() -> int:
 
 def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+class CameraPollingTests(unittest.TestCase):
+    def _poll(self, cameras, failing=()):
+        """Runs one poll cycle against a fake probe; returns (finish order, max parallel)."""
+        running: list[int] = []
+        finished: list[int] = []
+        peak = 0
+
+        async def fake_refresh(camera_id):
+            nonlocal peak
+            running.append(camera_id)
+            peak = max(peak, len(running))
+            await asyncio.sleep(0.01)
+            running.remove(camera_id)
+            if camera_id in failing:
+                raise TimeoutError("camera offline")
+            finished.append(camera_id)
+
+        with patch.object(main, "_refresh_camera", new=fake_refresh):
+            asyncio.run(main._poll_cameras(cameras))
+        return finished, peak
+
+    @staticmethod
+    def _camera(camera_id, host, enabled=1):
+        return {"id": camera_id, "host": host, "enabled": enabled, "module_key": "standard_onvif"}
+
+    def test_devices_are_polled_in_parallel_up_to_the_limit(self):
+        finished, total = self._poll([self._camera(i, f"192.0.2.{i}") for i in range(1, 11)])
+        self.assertEqual(sorted(finished), list(range(1, 11)))
+        self.assertEqual(total, main.POLL_MAX_CONCURRENT_DEVICES)
+
+    def test_cameras_on_the_same_host_are_never_probed_together(self):
+        cameras = [self._camera(i, "nvr.local" if i % 2 else "NVR.local ") for i in range(1, 5)]
+        finished, total = self._poll([*cameras, self._camera(9, "192.0.2.9")])
+        self.assertEqual([camera_id for camera_id in finished if camera_id != 9], [1, 2, 3, 4])
+        self.assertEqual(total, 2)
+
+    def test_failing_and_disabled_cameras_do_not_affect_others(self):
+        cameras = [self._camera(1, "a"), self._camera(2, "a"), self._camera(3, "b"), self._camera(4, "c", enabled=0)]
+        with self.assertLogs(main.LOGGER, level="ERROR"):
+            finished, _ = self._poll(cameras, failing={1})
+        self.assertEqual(sorted(finished), [2, 3])
 
 
 class ApiControlScopeTests(unittest.TestCase):
@@ -1154,6 +1200,10 @@ class LiveWallServerStartTests(unittest.TestCase):
         start_item.assert_called_once()
         wait_until_ready.assert_called_once()
         self.assertIn('data-live-initial-items', response.text)
+        # Tile sizes reach the script as data; each tile can be enlarged and opens its own timeline.
+        self.assertIn('data-column-span="1"', response.text)
+        self.assertIn('data-live-focus', response.text)
+        self.assertIn(f'/timeline?camera_id={self.camera_id}"', response.text)
 
 
 class BirdseyeRouteTests(unittest.TestCase):
@@ -1912,6 +1962,310 @@ class BirdseyePlaybackRouteTests(unittest.TestCase):
         response = CLIENT.get("/birdseye/playback")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.text.count('data-sync-player'), MAX_PLAYBACK_CAMERAS)
+
+
+def _set_stream_uri(camera_id: int, stream_uri: str) -> None:
+    with database.connect(main.SETTINGS.database_path) as db:
+        db.execute("UPDATE cameras SET stream_uri = ? WHERE id = ?", (stream_uri, camera_id))
+
+
+class HeatmapRouteTests(unittest.TestCase):
+    def setUp(self):
+        _reset_database()
+        _login()
+        self.camera_id = _create_camera()
+
+    def test_returns_404_without_a_stream_uri(self):
+        response = CLIENT.get(f"/cameras/{self.camera_id}/detection/heatmap.png")
+        self.assertEqual(response.status_code, 404)
+
+    def test_returns_png_with_sample_count_header(self):
+        from PIL import Image
+
+        _set_stream_uri(self.camera_id, "rtsp://fake/stream")
+        database.increment_heatmap_cells(
+            main.SETTINGS.database_path, self.camera_id, "2026-08-07", [("ai_person", 1, 1)]
+        )
+        reference = Image.new("RGB", (32, 24), color=(5, 5, 5))
+        buffer = io.BytesIO()
+        reference.save(buffer, format="JPEG")
+        snapshot_path = Path(_TMP_ROOT) / "heatmap-reference.jpg"
+        snapshot_path.write_bytes(buffer.getvalue())
+        with patch.object(main.SNAPSHOT_MANAGER, "refresh_if_due", return_value=snapshot_path):
+            response = CLIENT.get(f"/cameras/{self.camera_id}/detection/heatmap.png?window=all")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "image/png")
+        self.assertEqual(response.headers["x-heatmap-sample-count"], "1")
+
+    def test_empty_heatmap_reports_zero_sample_count(self):
+        from PIL import Image
+
+        _set_stream_uri(self.camera_id, "rtsp://fake/stream")
+        reference = Image.new("RGB", (32, 24), color=(5, 5, 5))
+        buffer = io.BytesIO()
+        reference.save(buffer, format="JPEG")
+        snapshot_path = Path(_TMP_ROOT) / "heatmap-reference-empty.jpg"
+        snapshot_path.write_bytes(buffer.getvalue())
+        with patch.object(main.SNAPSHOT_MANAGER, "refresh_if_due", return_value=snapshot_path):
+            response = CLIENT.get(f"/cameras/{self.camera_id}/detection/heatmap.png")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["x-heatmap-sample-count"], "0")
+
+    def test_viewer_without_access_is_redirected_away(self):
+        _set_stream_uri(self.camera_id, "rtsp://fake/stream")
+        database.create_user(main.SETTINGS.database_path, username="heatmapviewer", password="viewerpass123", role="viewer")
+        CLIENT.post("/logout")
+        CLIENT.post("/login", data={"username": "heatmapviewer", "password": "viewerpass123"})
+        try:
+            response = CLIENT.get(f"/cameras/{self.camera_id}/detection/heatmap.png", follow_redirects=False)
+            self.assertIn(response.status_code, (302, 303, 307))
+        finally:
+            CLIENT.post("/logout")
+            _login()
+
+
+class HealthHistoryRouteTests(unittest.TestCase):
+    def setUp(self):
+        _reset_database()
+        _login()
+        self.camera_id = _create_camera()
+
+    def test_returns_empty_bucket_list_with_no_samples(self):
+        response = CLIENT.get(f"/cameras/{self.camera_id}/health/history.json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"buckets": []})
+
+    def test_returns_a_bucket_after_a_sample_is_recorded(self):
+        database.insert_camera_health_sample(
+            main.SETTINGS.database_path, self.camera_id, status="ok", cpu_percent=10.0, codec_rate=None, net_throughput=None
+        )
+        response = CLIENT.get(f"/cameras/{self.camera_id}/health/history.json?window=30d")
+        self.assertEqual(response.status_code, 200)
+        buckets = response.json()["buckets"]
+        self.assertEqual(len(buckets), 1)
+        self.assertEqual(buckets[0]["avg_cpu_percent"], 10.0)
+
+    def test_viewer_without_access_is_redirected_away(self):
+        database.create_user(main.SETTINGS.database_path, username="healthviewer", password="viewerpass123", role="viewer")
+        CLIENT.post("/logout")
+        CLIENT.post("/login", data={"username": "healthviewer", "password": "viewerpass123"})
+        try:
+            response = CLIENT.get(f"/cameras/{self.camera_id}/health/history.json", follow_redirects=False)
+            self.assertIn(response.status_code, (302, 303, 307))
+        finally:
+            CLIENT.post("/logout")
+            _login()
+
+
+class SiteMapRouteTests(unittest.TestCase):
+    def setUp(self):
+        _reset_database()
+        _login()
+        self.camera_id = _create_camera()
+
+    def test_view_page_renders_without_an_image(self):
+        response = CLIENT.get("/site-map")
+        self.assertEqual(response.status_code, 200)
+
+    def test_image_route_returns_404_before_any_upload(self):
+        response = CLIENT.get("/site-map/image")
+        self.assertEqual(response.status_code, 404)
+
+    def test_admin_can_upload_a_valid_image(self):
+        from PIL import Image
+
+        reference = Image.new("RGB", (40, 30), color=(1, 2, 3))
+        buffer = io.BytesIO()
+        reference.save(buffer, format="PNG")
+        response = CLIENT.post(
+            "/site-map/image",
+            files={"image_file": ("map.png", buffer.getvalue(), "image/png")},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(database.get_site_map_image_filename(main.SETTINGS.database_path), "map.png")
+        image_response = CLIENT.get("/site-map/image")
+        self.assertEqual(image_response.status_code, 200)
+
+    def test_invalid_image_upload_is_rejected(self):
+        response = CLIENT.post(
+            "/site-map/image",
+            files={"image_file": ("map.png", b"not an image", "image/png")},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(database.get_site_map_image_filename(main.SETTINGS.database_path))
+
+    def test_save_and_delete_marker(self):
+        response = CLIENT.post(
+            f"/site-map/markers/{self.camera_id}",
+            data={"x_percent": "30", "y_percent": "40"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["ok"])
+        markers = database.list_site_map_markers(main.SETTINGS.database_path)
+        self.assertEqual(markers, [{"camera_id": self.camera_id, "x_percent": 30.0, "y_percent": 40.0}])
+
+        delete_response = CLIENT.post(f"/site-map/markers/{self.camera_id}/delete")
+        self.assertEqual(delete_response.status_code, 200)
+        self.assertEqual(database.list_site_map_markers(main.SETTINGS.database_path), [])
+
+    def test_non_admin_cannot_save_markers(self):
+        database.create_user(main.SETTINGS.database_path, username="siteviewer", password="viewerpass123", role="viewer")
+        CLIENT.post("/logout")
+        CLIENT.post("/login", data={"username": "siteviewer", "password": "viewerpass123"})
+        try:
+            response = CLIENT.post(
+                f"/site-map/markers/{self.camera_id}",
+                data={"x_percent": "30", "y_percent": "40"},
+            )
+            self.assertEqual(response.status_code, 403)
+        finally:
+            CLIENT.post("/logout")
+            _login()
+
+    def test_viewer_only_sees_markers_for_cameras_they_can_access(self):
+        database.set_site_map_image_filename(main.SETTINGS.database_path, "map.png")
+        other_camera_id = database.create_camera(
+            main.SETTINGS.database_path, name="Hidden", host="203.0.113.20",
+            onvif_port=8000, http_port=80, username="admin", password="secret",
+        )
+        database.set_site_map_marker(main.SETTINGS.database_path, self.camera_id, x_percent=10, y_percent=10)
+        database.set_site_map_marker(main.SETTINGS.database_path, other_camera_id, x_percent=90, y_percent=90)
+        user_id = database.create_user(main.SETTINGS.database_path, username="siteviewer2", password="viewerpass123", role="viewer")
+        database.set_user_camera_access(main.SETTINGS.database_path, user_id, [self.camera_id])
+        CLIENT.post("/logout")
+        CLIENT.post("/login", data={"username": "siteviewer2", "password": "viewerpass123"})
+        try:
+            response = CLIENT.get("/site-map")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(f'data-camera-id="{self.camera_id}"', response.text)
+            self.assertNotIn(f'data-camera-id="{other_camera_id}"', response.text)
+        finally:
+            CLIENT.post("/logout")
+            _login()
+
+
+class BulkClipActionTests(unittest.TestCase):
+    def setUp(self):
+        self.db = main.SETTINGS.database_path
+        _login()
+        self.folder = Path(tempfile.mkdtemp(prefix="tbc-bulk-"))
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.camera_id = self._camera("Bulk A", "203.0.113.60")
+        self.other_camera_id = self._camera("Bulk B", "203.0.113.61")
+        for camera_id in (self.camera_id, self.other_camera_id):
+            self.addCleanup(database.delete_camera, self.db, camera_id)
+
+    def _camera(self, name, host):
+        return database.create_camera(
+            self.db, name=name, host=host, onvif_port=8000, http_port=80, username="admin", password="secret"
+        )
+
+    def _clip(self, folder, *, camera_id=None, locked=False, file_name="clip.mp4"):
+        path = self.folder / folder / file_name
+        path.parent.mkdir()
+        path.write_bytes(folder.encode() * 1000)
+        with database.connect(self.db) as db:
+            clip_id = db.execute(
+                "INSERT INTO recordings (camera_id, detection_key, event_label, status, started_at, file_name, local_path, locked)"
+                " VALUES (?, 'motion', 'Motion', 'ready', '2026-01-05T08:00:00', ?, ?, ?)",
+                (camera_id or self.camera_id, file_name, str(path), int(locked)),
+            ).lastrowid
+        return clip_id, path
+
+    def _bulk(self, action, ids, **extra):
+        return CLIENT.post("/recordings/bulk", data={"action": action, "ids": ids, **extra}, follow_redirects=False)
+
+    def _archive(self, *ids):
+        response = CLIENT.get("/recordings/archive.zip", params={"ids": list(ids)})
+        self.assertEqual(response.status_code, 200)
+        archive = zipfile.ZipFile(io.BytesIO(response.content))
+        self.assertIsNone(archive.testzip())
+        return archive
+
+    def test_delete_spares_locked_clips_and_returns_to_the_filtered_page(self):
+        first, first_path = self._clip("a")
+        locked, locked_path = self._clip("b", locked=True)
+        untouched, _ = self._clip("c")
+        response = self._bulk("delete", [first, locked, 999999], return_to="/recordings?camera_id=1&page=2")
+        self.assertEqual(urlsplit(response.headers["location"]).query, "camera_id=1&page=2")
+        self.assertIsNone(database.get_recording(self.db, first))
+        self.assertFalse(first_path.exists())
+        self.assertIsNotNone(database.get_recording(self.db, locked))
+        self.assertTrue(locked_path.exists())
+        self.assertIsNotNone(database.get_recording(self.db, untouched))
+        self.assertIn("recording.clips_deleted_partly", CLIENT.get("/recordings").text)
+
+    def test_unreachable_storage_keeps_that_clip_but_not_the_others(self):
+        broken, _ = self._clip("a")
+        fine, _ = self._clip("b")
+        original = recordings_router.delete_recording_files
+
+        def fail_for_broken(recording):
+            if recording["id"] == broken:
+                raise OSError("storage offline")
+            original(recording)
+
+        with patch.object(recordings_router, "delete_recording_files", fail_for_broken):
+            self._bulk("delete", [broken, fine])
+        self.assertIsNotNone(database.get_recording(self.db, broken))
+        self.assertIsNone(database.get_recording(self.db, fine))
+
+    def test_lock_and_unlock(self):
+        ids = [self._clip("a")[0], self._clip("b")[0]]
+        self._bulk("lock", ids)
+        self.assertTrue(all(database.get_recording(self.db, item)["locked"] for item in ids))
+        self._bulk("unlock", ids)
+        self.assertFalse(any(database.get_recording(self.db, item)["locked"] for item in ids))
+
+    def test_invalid_requests_are_rejected(self):
+        clip_id, _ = self._clip("a")
+        self.assertEqual(self._bulk("explode", [clip_id]).status_code, 422)
+        self.assertEqual(self._bulk("lock", list(range(1, 202))).status_code, 422)
+        response = self._bulk("lock", [clip_id], return_to="//evil.example")
+        self.assertEqual(response.headers["location"], "/recordings")
+
+    def test_archive_contains_every_clip_under_a_unique_name(self):
+        first, first_path = self._clip("a")
+        second, second_path = self._clip("b")
+        archive = self._archive(first, second, first)
+        self.assertEqual(archive.namelist(), ["clip.mp4", f"clip-{second}.mp4"])
+        self.assertEqual(archive.read("clip.mp4"), first_path.read_bytes())
+        self.assertEqual(archive.read(f"clip-{second}.mp4"), second_path.read_bytes())
+
+    def test_archive_reads_remote_clips_and_lists_missing_ones(self):
+        remote, remote_path = self._clip("a", file_name="remote.mp4")
+        gone, gone_path = self._clip("b", file_name="gone.mp4")
+        remote_path.unlink()
+        gone_path.unlink()
+
+        def fake_s3(recording):
+            return (iter([b"one", b"two"]), 6, "video/mp4") if recording["id"] == remote else None
+
+        with patch("app.tbc.clip_archive.s3_download", fake_s3):
+            archive = self._archive(gone, remote)
+        self.assertEqual(archive.read("remote.mp4"), b"onetwo")
+        self.assertEqual(archive.read("not-available.txt").decode(), "gone.mp4\n")
+
+    def test_viewer_can_only_download_clips_of_permitted_cameras(self):
+        allowed, _ = self._clip("a", file_name="allowed.mp4")
+        hidden, _ = self._clip("b", camera_id=self.other_camera_id, file_name="hidden.mp4")
+        user_id = database.create_user(self.db, username="bulkviewer", password="viewerpass123", role="viewer")
+        self.addCleanup(database.delete_user, self.db, user_id)
+        database.set_user_camera_access(self.db, user_id, [self.camera_id])
+        CLIENT.post("/logout")
+        CLIENT.post("/login", data={"username": "bulkviewer", "password": "viewerpass123"})
+        try:
+            self.assertEqual(self._archive(allowed, hidden).namelist(), ["allowed.mp4"])
+            self.assertEqual(CLIENT.get("/recordings/archive.zip", params={"ids": hidden}).status_code, 404)
+            self._bulk("delete", [allowed])
+            self.assertIsNotNone(database.get_recording(self.db, allowed))
+            page = CLIENT.get("/recordings").text
+            self.assertIn("data-bulk-download", page)
+            self.assertNotIn('value="delete"', page)
+        finally:
+            CLIENT.post("/logout")
+            _login()
+
 
 if __name__ == "__main__":
     unittest.main()

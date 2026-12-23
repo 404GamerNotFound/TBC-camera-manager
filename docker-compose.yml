@@ -41,6 +41,7 @@ services:
       TBC_LIVE_PATH: ${TBC_LIVE_PATH:-/tmp/tbc-live}
       TBC_CAMERA_MODULES_PATH: ${TBC_CAMERA_MODULES_PATH:-/data/camera-modules}
       TBC_DASHBOARD_SNAPSHOTS_PATH: ${TBC_DASHBOARD_SNAPSHOTS_PATH:-/data/dashboard-snapshots}
+      TBC_SITE_MAP_PATH: ${TBC_SITE_MAP_PATH:-/data/site-map}
       TBC_DETECTION_MODELS_PATH: ${TBC_DETECTION_MODELS_PATH:-/data/detection-models}
     volumes:
       - tbc-data:/data

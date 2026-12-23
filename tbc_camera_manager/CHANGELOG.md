@@ -1,6 +1,61 @@
 # Changelog
 
 ## Unreleased
+- UI: rebuilt timeline with a fixed playhead: drag to scrub, scroll or pinch to zoom from 24 hours to
+  5 minutes, hover for a preview image, jump between events, and change the playback speed. Playback
+  continues across recordings, and switching the camera keeps the selected moment.
+- UI: events are grouped into people, vehicles, animals, motion and other, with one color and icon
+  each, and can be filtered on the timeline and the activity page. Selecting an event on the activity
+  page now opens the timeline at exactly that moment.
+- UI: rebuilt live wall with edge-to-edge 16:9 tiles. Selecting a camera enlarges it next to a strip
+  of the others while all streams keep playing; the enlarged camera stays in the address, so it
+  survives a reload and can be bookmarked. Each viewer can choose 2, 3 or 4 columns for their
+  browser. Camera movement controls and the player bar now appear on the enlarged camera only.
+- UI: every live tile links to the timeline of its camera. Full screen also works in browsers that
+  cannot put a whole page into full screen, such as on iPhones, by hiding the app's own bars.
+- Fixed detection boxes being drawn in the wrong place on live tiles that crop the picture.
+- UI: new look for both built-in themes (neutral surfaces, blue accent, calmer typography) and an icon
+  bar for Cameras, Live, Timeline, Activity and Clips on desktop. Imported themes keep their colors.
+- Fixed hour labels on the activity page and in synchronized playback being far too coarse on wide
+  screens and unreadably dense on phones.
+- UI: every destructive action (deleting clips, cameras, users, storage groups, restoring a backup,
+  ...) now asks for confirmation and names what is affected.
+- UI: the status tiles on the camera overview filter the list, a search field finds cameras by name,
+  address or model, and clicking a preview image opens the camera. The selection is kept in the URL.
+- UI: the clip browser has quick filters (all / today / last 7 days), a reset link, readable event
+  names and a compact delete button; on phones the filter form is collapsed so clips come first.
+- UI: several clips can be selected at once (Shift+click for a range) to download them as one ZIP
+  file, lock, unlock, or delete them. Locked clips are never deleted, and filters stay in place.
+- UI: phones get a bottom navigation bar for Cameras, Live, Activity and Clips.
+- Fixed the clip filter's "To" date (web, API and semantic search) excluding that whole day.
+- Fixed the dashboard auto-refresh stopping for good once a refresh fell into a hidden tab.
+- Fixed the unreadable brand name and menu icon in dark themes and the floating "Log" button
+  covering content on small screens (the footer keeps its Debug Log button).
+- Performance: the storage explorer and retention cleanup no longer load the whole recording
+  archive once per storage target (usage is summed in SQL, full rows are only read for clips that
+  are actually due), and new indexes speed up the clip browser and its filters. S3/WebDAV access,
+  clip deletion, manual cleanup, manual backups, notification delivery and password checks now run
+  outside the web server's event loop, so one slow destination no longer stalls live view and the
+  API for everyone. JS, CSS and locale files are served gzip-compressed (roughly 70-85% smaller).
+- The background poll now checks up to four devices at once, so an unreachable camera no longer
+  delays the status of all cameras after it. Cameras sharing one host (e.g. an NVR) are still
+  queried one after another.
+- Added a per-camera detection heatmap (**AI detection** tab): counts detections into a coarse
+  32x18 grid per day/class (`app/tbc/database.py:camera_detection_heatmap_cells`, an upsert-a-
+  counter table like the crossing-line counts, not one row per raw detection) and composites it
+  as a translucent color overlay on the camera's cached dashboard snapshot
+  (`app/tbc/heatmap.py`, pure PIL/numpy, no new dependency), filterable by period (24h/7d/30d/all)
+  and detection class.
+- Added a per-camera health history chart (**Overview** tab): each ONVIF poll cycle now also
+  writes a `camera_health_samples` row (status plus, where the camera reports them, CPU load and
+  codec bitrate), pruned after 30 days. The chart buckets that history server-side into an
+  availability strip plus small inline-SVG sparklines, so a degrading stream is visible as a trend
+  before the camera goes fully offline rather than only after.
+- Added a **Site map**: an admin-uploaded floor plan or site photo (nav: Cameras -> Site map) with
+  draggable camera markers showing live probe status at a glance - a faster overview than the
+  camera list once an install has more than a handful of cameras. Marker positions are stored as
+  percentages of the image so they stay correct at any zoom/screen size; viewers only see markers
+  for cameras they already have access to.
 - Added a synchronized multi-camera playback timeline ("Playback" on the Birdseye page): scrubs
   recordings from Birdseye's selected cameras (up to 9) together on one shared timeline for a
   chosen day, reusing the same camera selection as the live mosaic but giving each camera its own

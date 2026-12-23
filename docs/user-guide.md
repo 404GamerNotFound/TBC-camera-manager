@@ -34,17 +34,26 @@ be checked again from its detail page after connection settings change.
 
 ## Dashboard and camera details
 
+The status tiles above the camera list act as filters (click again to clear), and with more than
+four cameras a search field matches name, address, and model. An icon bar
+(at the bottom on phones) links directly to Cameras, Live, Timeline, Activity, and Clips. Destructive actions always ask for confirmation first.
+
 The camera dashboard shows a periodically refreshed preview, connection diagnostics, supported
 features, active detections, and recording state. The preview interval is configured at deployment
 time and does not start a permanent live stream.
 
 The camera detail page is split into capability-dependent tabs:
 
-- **Overview:** device information, stream availability, channels, recent clips, and health data.
+- **Overview:** device information, stream availability, channels, recent clips, and health data,
+  including a health-history chart - availability plus, where the camera reports them, CPU load
+  and bitrate over a selectable 24-hour/7-day/30-day window, so a degrading stream is visible as a
+  trend rather than only after the camera goes fully offline.
 - **Plugin:** module origin, version, required credentials, custom-stream support, and capabilities.
 - **Network:** optional mapping to a client seen by a network-controller plugin.
 - **Recording:** continuous and event-triggered recording settings.
-- **AI detection:** local model settings, inclusion/exclusion areas, and loitering zones.
+- **AI detection:** local model settings, inclusion/exclusion areas, loitering zones, and a
+  detection heatmap - filterable by period and class, it overlays where detections have
+  concentrated on the camera's latest image.
 - **Controls:** live preview and supported ONVIF/vendor controls.
 - **Connection:** host, ports, credentials, and manual-stream settings.
 - **Detections:** supported detection types and their current state.
@@ -59,7 +68,14 @@ channel. A disabled or missing channel does not produce a stream.
 
 The live wall starts available camera streams and displays their state. Administrators can select
 the number of columns, drag tiles into a different order, resize tiles, and optionally rotate
-through pages of cameras automatically.
+through pages of cameras automatically. This saved layout is the default for everyone; the column
+buttons in the header override it for the current browser only.
+
+Selecting a camera enlarges it and moves the others into a strip beside it (below it on phones).
+Select another camera to switch, or use **All cameras** or Escape to return to the wall. Camera
+movement (PTZ), sound, and the player controls are available on the enlarged camera. The address
+includes the enlarged camera, so the view can be bookmarked. The clock symbol on a tile opens that
+camera's timeline.
 
 Two transports can be available:
 
@@ -92,6 +108,15 @@ the live mosaic, each tile is its own independently playable recording; synchron
 best-effort (periodically corrected while playing) rather than frame-accurate, since browsers
 cannot genlock independently loaded video files.
 
+## Site map
+
+An administrator can upload a floor plan or site photo (**Site map → Edit**, JPEG/PNG/WebP up to
+10 MB) and place a marker for each camera on it by dragging - a faster overview than the camera
+list once an install has more than a handful of cameras. Each marker shows that camera's current
+probe status (green/amber/red) and links to its detail page; a viewer only sees markers for
+cameras already assigned to their account. Marker positions are stored as percentages of the image
+so they stay correct at any zoom level or screen size.
+
 ## Recording and archives
 
 TBC supports two local recording modes:
@@ -100,17 +125,32 @@ TBC supports two local recording modes:
 - **Event recording** writes clips for selected camera or local-AI triggers, with configurable
   minimum duration, pre-roll, post-roll, cooldown, and optional snapshot.
 
-The **Clips** page filters recordings by camera, event, date range, and text. When local AI
+The **Clips** page filters recordings by camera, event, date range, and text. Quick filters
+cover today and the last seven days; the "To" date includes that whole day. When local AI
 detection produced the event, clips also carry the specific vehicle/animal type it detected
 (e.g. "truck" or "cat" rather than just "vehicle") and, for vehicles, a best-effort dominant
 color read from the snapshot; both are filterable and shown on the clip card. Clips can be
 played, downloaded, locked, unlocked, or deleted. A locked recording is protected from manual
 deletion and retention cleanup.
 
+Tick the box on a clip to select it (Shift+click selects a range, **Select all on this page** takes
+the whole page). The selection can be downloaded as one ZIP file; administrators can also lock,
+unlock, or delete it. Locked clips are skipped when deleting. Clips whose storage cannot be reached
+are listed in `not-available.txt` inside the ZIP file.
+
 The **Timeline** combines continuous segments, event clips, and optional camera SD-card recordings
-for one camera and day. Zooming changes the time scale; selecting a segment starts playback near
-the selected point. **Activity** provides a cross-camera view of event clips for one day and can
-optionally include SD-card items.
+for one camera and day. The playhead stays in the middle and the footage moves underneath it:
+
+- Drag the track to scrub, or click a point or an event symbol to play from there.
+- Scroll, pinch, or use the slider to zoom between 24 hours and 5 minutes.
+- Point at an event to see its preview image; the list on the right shows all events of the day.
+- Filter by person, vehicle, animal, motion, or other. Previous/next event follows the filter.
+- Playback continues with the next recording. Switching the camera keeps the selected moment.
+- Keyboard (track focused): arrow keys move 10 seconds (with Shift one minute), Page Up/Down jump
+  between events, `+`/`-` zoom, and Space plays or pauses.
+
+**Activity** provides a cross-camera view of event clips for one day and can
+optionally include SD-card items. Selecting an event opens the timeline at that moment.
 
 ## Camera SD cards
 

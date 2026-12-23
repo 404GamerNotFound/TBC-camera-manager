@@ -11,10 +11,11 @@ from .recording import delete_recording_files
 
 def storage_overview(database_path: str) -> list[dict[str, Any]]:
     targets = database.list_storage_targets(database_path)
+    used_by_storage = database.sum_recording_bytes_by_storage(database_path)
     rows: list[dict[str, Any]] = []
     for target in targets:
         local_path = target.get("local_path")
-        used_bytes = _recording_bytes_for_storage(database_path, int(target["id"]))
+        used_bytes = used_by_storage.get(int(target["id"]), 0)
         free_bytes = None
         total_bytes = None
         if target["kind"] == "local" and local_path:
@@ -35,34 +36,41 @@ def storage_overview(database_path: str) -> list[dict[str, Any]]:
 
 
 def cleanup_preview(database_path: str) -> list[dict[str, Any]]:
-    recordings = database.list_ready_recordings_for_cleanup(database_path)
     rules = _effective_retention_rules(database_path)
-    selected: dict[int, dict[str, Any]] = {}
+    if not rules:
+        return []
+    recordings = database.list_ready_recordings_for_cleanup(database_path)
+    # recording id -> (reason, rule name); a later rule overrides an earlier one.
+    selected: dict[int, tuple[str, Any]] = {}
     now = datetime.utcnow()
 
     for rule in rules:
-        matching = [_add_reason(recording, rule) for recording in recordings if _matches_rule(recording, rule)]
+        matching = [recording for recording in recordings if _matches_rule(recording, rule)]
         max_age_days = rule.get("max_age_days")
         if max_age_days not in (None, ""):
             cutoff = now - timedelta(days=int(max_age_days))
             for recording in matching:
                 if _parse_dt(recording.get("started_at")) < cutoff:
-                    selected[int(recording["id"])] = {**recording, "cleanup_reason": f"older than {max_age_days} days"}
+                    selected[int(recording["id"])] = (f"older than {max_age_days} days", rule.get("name"))
 
         max_size_gb = rule.get("max_size_gb")
         if max_size_gb not in (None, ""):
             limit_bytes = int(float(max_size_gb) * 1024**3)
-            kept: list[dict[str, Any]] = []
             total = 0
             for recording in sorted(matching, key=lambda item: str(item.get("started_at") or ""), reverse=True):
                 size = int(recording.get("size_bytes") or 0)
                 if total + size <= limit_bytes:
-                    kept.append(recording)
                     total += size
                 else:
-                    selected[int(recording["id"])] = {**recording, "cleanup_reason": f"over the {max_size_gb} GB limit"}
+                    selected[int(recording["id"])] = (f"over the {max_size_gb} GB limit", rule.get("name"))
 
-    return sorted(selected.values(), key=lambda item: str(item.get("started_at") or ""))
+    full_rows = database.get_cleanup_recordings(database_path, selected)
+    doomed = [
+        {**full_rows[recording_id], "rule_name": rule_name, "cleanup_reason": reason}
+        for recording_id, (reason, rule_name) in selected.items()
+        if recording_id in full_rows
+    ]
+    return sorted(doomed, key=lambda item: str(item.get("started_at") or ""))
 
 
 def apply_cleanup(database_path: str) -> int:
@@ -102,14 +110,6 @@ def delete_recording_group(
     return len(recording_ids)
 
 
-def _recording_bytes_for_storage(database_path: str, storage_id: int) -> int:
-    return sum(
-        int(recording.get("size_bytes") or 0)
-        for recording in database.list_ready_recordings_for_cleanup(database_path)
-        if int(recording.get("storage_id") or 0) == storage_id
-    )
-
-
 def _matches_rule(recording: dict[str, Any], rule: dict[str, Any]) -> bool:
     camera_id = rule.get("camera_id")
     detection_key = rule.get("detection_key")
@@ -121,10 +121,6 @@ def _matches_rule(recording: dict[str, Any], rule: dict[str, Any]) -> bool:
     if storage_id not in (None, "") and int(recording.get("storage_id") or 0) != int(storage_id):
         return False
     return True
-
-
-def _add_reason(recording: dict[str, Any], rule: dict[str, Any]) -> dict[str, Any]:
-    return {**recording, "rule_name": rule.get("name")}
 
 
 def _effective_retention_rules(database_path: str) -> list[dict[str, Any]]:

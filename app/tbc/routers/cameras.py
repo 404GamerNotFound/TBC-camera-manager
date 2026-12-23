@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import Form, Query, Request, status
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from PIL import Image
 
 from .. import audit, database, discovery
 from ..camera_modules import (
@@ -29,6 +31,9 @@ from ..network_modules import (
 from ..network_modules.registry import UnknownNetworkModuleError
 from ..detection import factory as detection_factory
 from ..detection.classes import DETECTION_KEY_LABELS
+from ..heatmap import GRID_HEIGHT as HEATMAP_GRID_HEIGHT
+from ..heatmap import GRID_WIDTH as HEATMAP_GRID_WIDTH
+from ..heatmap import render_heatmap_png
 from ..live import stream_uri_for
 from fastapi import APIRouter
 
@@ -478,6 +483,71 @@ async def dashboard_camera_snapshot(request: Request, camera_id: int):
         media_type="image/jpeg",
         headers={"Cache-Control": "private, no-store, max-age=0"},
     )
+
+_HEATMAP_WINDOW_DAYS = {"24h": 1, "7d": 7, "30d": 30, "all": None}
+
+@router.get("/cameras/{camera_id}/detection/heatmap.png")
+async def camera_detection_heatmap_route(
+    request: Request,
+    camera_id: int,
+    window: str = Query("7d"),
+    detection_key: str = Query("all"),
+):
+    guard = _require_camera_access(request, camera_id)
+    if guard:
+        return guard
+    camera = database.get_camera(SETTINGS.database_path, camera_id)
+    stream_uri = stream_uri_for(camera) if camera else None
+    if not stream_uri:
+        return JSONResponse({"error": "no reference image available"}, status_code=status.HTTP_404_NOT_FOUND)
+    async with SNAPSHOT_SEMAPHORE:
+        snapshot_path = await asyncio.to_thread(SNAPSHOT_MANAGER.refresh_if_due, camera_id, stream_uri)
+    if snapshot_path is None or not snapshot_path.exists():
+        return JSONResponse({"error": "no reference image available"}, status_code=status.HTTP_404_NOT_FOUND)
+
+    days = _HEATMAP_WINDOW_DAYS.get(window, 7)
+    since_day = (date.today() - timedelta(days=days - 1)).isoformat() if days else None
+    resolved_detection_key = detection_key if detection_key in DETECTION_KEY_LABELS else None
+    cells = database.get_detection_heatmap(
+        SETTINGS.database_path, camera_id, since_day=since_day, detection_key=resolved_detection_key
+    )
+    reference_image = await asyncio.to_thread(Image.open, snapshot_path)
+    png_bytes = await asyncio.to_thread(
+        render_heatmap_png,
+        reference_image,
+        cells,
+        grid_width=HEATMAP_GRID_WIDTH,
+        grid_height=HEATMAP_GRID_HEIGHT,
+    )
+    sample_count = sum(cell["count"] for cell in cells)
+    return Response(
+        png_bytes,
+        media_type="image/png",
+        headers={
+            "Cache-Control": "private, no-store, max-age=0",
+            "X-Heatmap-Sample-Count": str(sample_count),
+        },
+    )
+
+# (days, bucket_seconds) per window - coarser buckets for longer windows keep the response
+# small regardless of poll interval (see database.list_camera_health_history).
+_HEALTH_HISTORY_WINDOWS = {
+    "24h": (1, 300),
+    "7d": (7, 1800),
+    "30d": (30, 7200),
+}
+
+@router.get("/cameras/{camera_id}/health/history.json")
+async def camera_health_history_route(request: Request, camera_id: int, window: str = Query("24h")):
+    guard = _require_camera_access(request, camera_id)
+    if guard:
+        return guard
+    days, bucket_seconds = _HEALTH_HISTORY_WINDOWS.get(window, _HEALTH_HISTORY_WINDOWS["24h"])
+    since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    buckets = database.list_camera_health_history(
+        SETTINGS.database_path, camera_id, since=since, bucket_seconds=bucket_seconds
+    )
+    return {"buckets": buckets}
 
 @router.post("/cameras/{camera_id}/refresh")
 async def refresh_camera(request: Request, camera_id: int):

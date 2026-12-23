@@ -6,6 +6,8 @@ despite looking circular.
 """
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import Form, Request
 from fastapi.responses import HTMLResponse
 
@@ -91,7 +93,7 @@ async def run_cleanup(request: Request):
     guard = _require_admin(request)
     if guard:
         return guard
-    deleted = apply_cleanup(SETTINGS.database_path)
+    deleted = await asyncio.to_thread(apply_cleanup, SETTINGS.database_path)
     _set_flash(request, "recording.clips_deleted", {"count": deleted})
     return _redirect("/storage/explorer")
 
@@ -160,9 +162,11 @@ async def storage_explorer(request: Request):
             "app_name": SETTINGS.app_name,
             "username": request.session.get("username"),
             "role": "admin",
-            "storage_targets": storage_overview(SETTINGS.database_path),
-            "by_camera_event": database.list_recording_sizes_by_camera_event(SETTINGS.database_path),
-            "cleanup_items": cleanup_preview(SETTINGS.database_path),
+            "storage_targets": await asyncio.to_thread(storage_overview, SETTINGS.database_path),
+            "by_camera_event": await asyncio.to_thread(
+                database.list_recording_sizes_by_camera_event, SETTINGS.database_path
+            ),
+            "cleanup_items": await asyncio.to_thread(cleanup_preview, SETTINGS.database_path),
             "flash": _pop_flash(request),
         },
     )
@@ -178,7 +182,8 @@ async def delete_storage_explorer_group(
     if guard:
         return guard
     selected_storage_id = int(storage_id) if storage_id.strip() else None
-    deleted = delete_recording_group(
+    deleted = await asyncio.to_thread(
+        delete_recording_group,
         SETTINGS.database_path,
         camera_id=camera_id,
         detection_key=detection_key,

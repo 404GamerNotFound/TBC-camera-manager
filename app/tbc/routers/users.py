@@ -6,6 +6,7 @@ despite looking circular.
 """
 from __future__ import annotations
 
+import asyncio
 import io
 
 from fastapi import Form, Request
@@ -220,7 +221,7 @@ async def account_two_factor_disable(request: Request, password: str = Form(...)
     if guard:
         return guard
     user = _current_user(request)
-    if database.authenticate_user(SETTINGS.database_path, str(user["username"]), password) is None:
+    if await asyncio.to_thread(database.authenticate_user, SETTINGS.database_path, str(user["username"]), password) is None:
         _set_flash(request, "twofactor.password_invalid", None, "error")
         return _redirect("/account/2fa")
     database.set_user_totp(SETTINGS.database_path, int(user["id"]), secret=None, enabled=False)

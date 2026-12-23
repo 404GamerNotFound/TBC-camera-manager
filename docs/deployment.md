@@ -68,7 +68,7 @@ stored credentials.
 | `TBC_PORT` | `8732` | Web server port |
 | `TBC_COOKIE_SECURE` | `false` | Mark session cookies HTTPS-only (set this behind an HTTPS reverse proxy) |
 | `TBC_SESSION_MAX_AGE_SECONDS` | `1209600` (14 days) | Session cookie lifetime, minimum 300 seconds |
-| `TBC_POLL_INTERVAL_SECONDS` | `60` | Camera and network polling interval, minimum 15 seconds |
+| `TBC_POLL_INTERVAL_SECONDS` | `60` | Camera and network polling interval, minimum 15 seconds. Up to four devices are polled at once; cameras on the same host one after another |
 | `TBC_DASHBOARD_SNAPSHOT_INTERVAL_SECONDS` | `600` | Preview refresh interval, minimum 60 seconds |
 | `TBC_DETECTION_SAMPLE_FPS` | `2.0` | Default local-AI sample rate |
 | `TBC_DETECTION_CONFIDENCE_THRESHOLD` | `0.5` | Default local-AI confidence threshold |
@@ -94,6 +94,7 @@ non-persistent place.
 | `TBC_THEME_MODULES_PATH` | `/data/design-themes` | External theme directory |
 | `TBC_DETECTION_MODELS_PATH` | `/data/detection-models` | Model cache directory |
 | `TBC_DASHBOARD_SNAPSHOTS_PATH` | `/data/dashboard-snapshots` | Dashboard preview directory |
+| `TBC_SITE_MAP_PATH` | `/data/site-map` | Uploaded site-map image directory |
 | `TBC_HOMEKIT_PATH` | `/data/homekit` | HomeKit accessory pairing state directory |
 
 ## Ports and network access

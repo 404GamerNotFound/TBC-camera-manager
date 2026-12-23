@@ -36,7 +36,7 @@
         </div>
         <div class="form-actions"><button class="primary-button" type="submit" data-i18n="api_access.save">Save</button></div>
       </form>
-      <form method="post" action="{{ ingress_prefix }}/retention/{{ rule.id }}/delete"><button class="danger-button" type="submit" data-i18n="common.delete">Delete</button></form>
+      <form method="post" action="{{ ingress_prefix }}/retention/{{ rule.id }}/delete" data-confirm-item="{{ rule.name }}"><button class="danger-button" type="submit" data-i18n="common.delete">Delete</button></form>
     </article>
     {% endfor %}
   </section>

@@ -808,3 +808,43 @@
   window.addEventListener("resize", renderMarkers);
   syncPointsInput();
 })();
+
+(() => {
+  "use strict";
+
+  const panel = document.querySelector("[data-heatmap-panel]");
+  if (!panel) return;
+
+  const cameraId = panel.dataset.cameraId;
+  const windowSelect = panel.querySelector("[data-heatmap-window]");
+  const classSelect = panel.querySelector("[data-heatmap-class]");
+  const image = panel.querySelector("[data-heatmap-image]");
+  const emptyHint = panel.querySelector("[data-heatmap-empty]");
+
+  async function refresh() {
+    const window_ = windowSelect.value;
+    const detectionKey = classSelect.value;
+    const url = tbcUrl(
+      `/cameras/${cameraId}/detection/heatmap.png?window=${encodeURIComponent(window_)}&detection_key=${encodeURIComponent(detectionKey)}`
+    );
+    try {
+      const response = await fetch(url, { credentials: "same-origin" });
+      if (!response.ok) return;
+      const sampleCount = Number(response.headers.get("X-Heatmap-Sample-Count") || "0");
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const previousUrl = image.dataset.objectUrl;
+      image.src = objectUrl;
+      image.dataset.objectUrl = objectUrl;
+      if (previousUrl) URL.revokeObjectURL(previousUrl);
+      if (emptyHint) emptyHint.hidden = sampleCount > 0;
+    } catch (_) {
+      // Reference image not available yet (e.g. camera never probed) - leave the previous
+      // frame (or the empty <img>) in place rather than showing a broken-image icon.
+    }
+  }
+
+  windowSelect?.addEventListener("change", refresh);
+  classSelect?.addEventListener("change", refresh);
+  refresh();
+})();

@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -850,6 +851,21 @@ def webdav_download(recording: dict[str, Any], *, snapshot: bool = False):
     return webdav_client.download_stream(recording, key)
 
 
+def s3_download(recording: dict[str, Any], *, chunk_size: int = 1024 * 1024):
+    """S3 counterpart of webdav_download(), for when the server itself has to read the
+    clip (ZIP download) instead of redirecting the browser to a presigned URL."""
+    key = recording.get("remote_key")
+    bucket = recording.get("s3_bucket")
+    if not key or not bucket or recording.get("target_kind") != "s3":
+        return None
+    response = _s3_client(recording).get_object(Bucket=bucket, Key=key)
+    return (
+        response["Body"].iter_chunks(chunk_size),
+        response.get("ContentLength"),
+        response.get("ContentType") or "application/octet-stream",
+    )
+
+
 def _upload_to_s3(local_file: Path, target: dict[str, Any]) -> str:
     bucket = target.get("s3_bucket")
     if not bucket:
@@ -877,18 +893,24 @@ def _delete_webdav_object(remote_key: str, target: dict[str, Any]) -> None:
     webdav_client.delete(target, remote_key)
 
 
+_S3_CLIENT_LOCK = threading.Lock()
+
+
 def _s3_client(target: dict[str, Any]):
     try:
         import boto3
     except ImportError as exc:
         raise RuntimeError("boto3 is not installed for S3 storage destinations") from exc
-    return boto3.client(
-        "s3",
-        endpoint_url=target.get("s3_endpoint_url") or None,
-        region_name=target.get("s3_region") or None,
-        aws_access_key_id=target.get("s3_access_key_id") or None,
-        aws_secret_access_key=target.get("s3_secret_access_key") or None,
-    )
+    # Clients are safe to use across threads, but creating them through boto3's shared
+    # default session is not - and a page of S3 thumbnails creates many at once.
+    with _S3_CLIENT_LOCK:
+        return boto3.client(
+            "s3",
+            endpoint_url=target.get("s3_endpoint_url") or None,
+            region_name=target.get("s3_region") or None,
+            aws_access_key_id=target.get("s3_access_key_id") or None,
+            aws_secret_access_key=target.get("s3_secret_access_key") or None,
+        )
 
 
 def _active_events(detections: list[dict[str, Any]], trigger_keys: list[str]) -> list[tuple[str, str]]:

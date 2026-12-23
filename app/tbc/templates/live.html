@@ -1,30 +1,37 @@
 {% extends "base.html" %}
+{% macro glyph(path) %}<svg class="nvr-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg>{% endmacro %}
 
 {% block content %}
-<section class="page-heading">
-  <div>
-    <p class="eyebrow" data-i18n="live.transport_hls">HLS</p>
-    <h1 data-i18n="camera.live">Live</h1>
-  </div>
-  <div class="button-row live-toolbar">
-    <span class="status-pill status-warning" data-live-summary data-i18n="live.starting">Streams are starting</span>
-    <button class="secondary-button" type="button" data-live-refresh data-i18n="common.refresh">Refresh</button>
-    <button class="secondary-button" type="button" data-live-fullscreen data-i18n="live.full_screen">Full screen</button>
-    {% if role == 'admin' %}
-    <button class="secondary-button" type="button" data-live-layout-toggle aria-expanded="false" data-i18n="live.layout">Layout</button>
-    {% endif %}
-  </div>
-</section>
-
-<div class="live-wall-controls">
-  <label class="check-row">
-    <input type="checkbox" data-live-rotation-toggle {% if wall_settings.rotation_enabled %}checked{% endif %}>
-    <span data-i18n="live.rotate_automatically">Rotate automatically</span>
-  </label>
-</div>
+<section class="nvr live-view" id="nvr">
+  <header class="nvr-head">
+    <div class="nvr-group live-title">
+      <h1 data-i18n="camera.live">Live</h1>
+      <span class="status-pill status-warning" data-live-summary data-i18n="live.starting">Streams are starting</span>
+    </div>
+    <div class="nvr-group live-toolbar">
+      {% if live_items %}
+      <button class="nvr-chip" type="button" data-live-unfocus hidden>{{ glyph("M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z") }}<span data-i18n="live.all_cameras">All cameras</span></button>
+      <label class="nvr-check" data-live-rotation-control>
+        <input type="checkbox" data-live-rotation-toggle {% if wall_settings.rotation_enabled %}checked{% endif %}>
+        <span data-i18n="live.rotate_automatically">Rotate automatically</span>
+      </label>
+      <div class="live-columns" role="group" aria-label="Grid columns" data-i18n-aria-label="live.grid_columns" data-live-columns-control>
+        <button type="button" data-live-columns-choice="" aria-pressed="true" title="Saved layout" data-i18n-title="live.saved_layout" data-i18n="live.saved_layout_short">Standard</button>
+        {% for n in [2, 3, 4] %}
+        <button type="button" data-live-columns-choice="{{ n }}" aria-pressed="false" title="{{ n }} columns" data-i18n-title="live.columns" aria-label="{{ n }} columns" data-i18n-aria-label="live.columns" data-i18n-params='{{ {"count": n} | tojson }}'>{{ n }}</button>
+        {% endfor %}
+      </div>
+      <button class="nvr-btn" type="button" data-live-refresh title="Refresh" data-i18n-title="common.refresh" aria-label="Refresh" data-i18n-aria-label="common.refresh">{{ glyph("M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6") }}</button>
+      <button class="nvr-btn" type="button" data-live-fullscreen title="Full screen" data-i18n-title="live.full_screen" aria-label="Full screen" data-i18n-aria-label="live.full_screen">{{ glyph("M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5") }}</button>
+      {% endif %}
+      {% if role == 'admin' %}
+      <button class="nvr-btn" type="button" data-live-layout-toggle aria-expanded="false" title="Layout" data-i18n-title="live.layout" aria-label="Layout" data-i18n-aria-label="live.layout">{{ glyph("M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0") }}</button>
+      {% endif %}
+    </div>
+  </header>
 
 {% if role == 'admin' %}
-<form class="editor-form compact-form" method="post" action="{{ ingress_prefix }}/live/layout" data-live-layout-form hidden>
+<form class="editor-form compact-form live-layout-form" method="post" action="{{ ingress_prefix }}/live/layout" data-live-layout-form hidden>
   <div class="section-title">
     <h2 data-i18n="live.wall_layout">Wall layout</h2>
     <span data-i18n="common.admin">Admin</span>
@@ -68,6 +75,7 @@
 {% endif %}
 
 {% if live_items %}
+<div class="live-wall">
 <section
   class="live-grid"
   aria-label="Live streams" data-i18n-aria-label="live.live_streams"
@@ -78,43 +86,15 @@
 >
   {% for item in live_items %}
   <article
-    class="camera-card live-card"
+    class="live-card"
     data-live-card
     data-live-key="{{ item.key }}"
     data-live-name="{{ item.name }}"
+    data-live-state="{{ item.status }}"
     data-sort-order="{{ item.sort_order }}"
-    style="grid-column: span {{ item.column_span }}; grid-row: span {{ item.row_span }};"
+    data-column-span="{{ item.column_span }}"
+    data-row-span="{{ item.row_span }}"
   >
-    <div class="live-card-overlay">
-      <div class="live-card-overlay-row">
-        <span class="live-card-name">{{ item.name }}</span>
-        <div class="live-card-tools">
-          <span class="status-pill status-{{ 'active' if item.status == 'running' else 'warning' if item.status == 'starting' else 'error' if item.status in ['failed', 'missing'] else 'idle' }}" data-live-status data-i18n="status.{{ item.status }}">{{ item.status }}</span>
-          <div class="live-transport-switch" data-live-transport-switch {% if not item.webrtc_available %}hidden{% endif %}>
-            <button type="button" class="live-transport-btn" data-live-transport-btn="hls" data-i18n="live.transport_hls">HLS</button>
-            <button type="button" class="live-transport-btn" data-live-transport-btn="webrtc" data-i18n="live.transport_webrtc">WebRTC</button>
-          </div>
-          <a class="live-card-tool-btn" href="{{ item.playlist_url }}" aria-label="Open HLS playlist" data-i18n-aria-label="live.open_hls_playlist" title="HLS playlist" data-i18n-title="live.hls_playlist">HLS</a>
-          {% if role == 'admin' %}
-          <button class="live-card-tool-btn live-drag-handle" type="button" draggable="true" data-live-drag-handle aria-label="Move tile" data-i18n-aria-label="live.move_tile" title="Move" data-i18n-title="live.move">⠿</button>
-          <button
-            class="live-card-tool-btn live-resize-handle"
-            type="button"
-            data-live-resize-handle
-            data-live-key="{{ item.key }}"
-            data-column-span="{{ item.column_span }}"
-            data-row-span="{{ item.row_span }}"
-            aria-label="Drag to resize tile" data-i18n-aria-label="live.drag_resize_tile"
-            title="Resize" data-i18n-title="live.resize"
-          >⤡</button>
-          {% endif %}
-        </div>
-      </div>
-      <details class="live-card-error-details" data-live-error-details {% if item.status not in ['failed', 'missing'] or not item.message %}hidden{% endif %}>
-        <summary data-i18n="live.error_details">Technical error details</summary>
-        <pre data-live-message>{{ item.message }}</pre>
-      </details>
-    </div>
     <div
       class="live-player-shell"
       data-live-player
@@ -125,27 +105,44 @@
     >
       <div class="live-placeholder" {% if item.status == 'starting' %}data-i18n="live.stream_starting"{% else %}data-i18n="live.waiting"{% endif %}>{{ 'Stream is starting' if item.status == 'starting' else 'Waiting for stream' }}</div>
     </div>
+    <span class="live-card-name"><i aria-hidden="true"></i><span>{{ item.name }}</span></span>
+    <div class="live-card-overlay">
+      <div class="live-card-overlay-row">
+        <span class="status-pill status-{{ 'active' if item.status == 'running' else 'warning' if item.status == 'starting' else 'error' if item.status in ['failed', 'missing'] else 'idle' }}" data-live-status data-i18n="status.{{ item.status }}">{{ item.status }}</span>
+        <div class="live-card-tools">
+          <div class="live-transport-switch" data-live-transport-switch {% if not item.webrtc_available %}hidden{% endif %}>
+            <button type="button" class="live-transport-btn" data-live-transport-btn="hls" data-i18n="live.transport_hls">HLS</button>
+            <button type="button" class="live-transport-btn" data-live-transport-btn="webrtc" data-i18n="live.transport_webrtc">WebRTC</button>
+          </div>
+          <a class="live-card-tool-btn live-playlist-link" href="{{ item.playlist_url }}" aria-label="Open HLS playlist" data-i18n-aria-label="live.open_hls_playlist" title="HLS playlist" data-i18n-title="live.hls_playlist">HLS</a>
+          {% if item.camera_id %}
+          <a class="live-card-tool-btn" href="{{ ingress_prefix }}/timeline?camera_id={{ item.camera_id }}" aria-label="Timeline" data-i18n-aria-label="base.timeline" title="Timeline" data-i18n-title="base.timeline">{{ glyph("M12 7v5l3.5 2M4.5 9A8 8 0 1 1 4 12M4 5v4h4") }}</a>
+          {% endif %}
+          <button class="live-card-tool-btn" type="button" data-live-focus aria-pressed="false" aria-label="Enlarge camera" data-i18n-aria-label="live.enlarge" title="Enlarge camera" data-i18n-title="live.enlarge">{{ glyph("M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7") }}</button>
+          {% if role == 'admin' %}
+          <button class="live-card-tool-btn live-drag-handle" type="button" draggable="true" data-live-drag-handle aria-label="Move tile" data-i18n-aria-label="live.move_tile" title="Move" data-i18n-title="live.move">⠿</button>
+          <button class="live-card-tool-btn live-resize-handle" type="button" data-live-resize-handle aria-label="Drag to resize tile" data-i18n-aria-label="live.drag_resize_tile" title="Resize" data-i18n-title="live.resize">⤡</button>
+          {% endif %}
+        </div>
+      </div>
+      <details class="live-card-error-details" data-live-error-details {% if item.status not in ['failed', 'missing'] or not item.message %}hidden{% endif %}>
+        <summary data-i18n="live.error_details">Technical error details</summary>
+        <pre data-live-message>{{ item.message }}</pre>
+      </details>
+    </div>
   </article>
   {% endfor %}
 </section>
+</div>
 {% else %}
-<section class="empty-state">
+<div class="empty-state">
   <h2 data-i18n="activity.no_camera_available">No camera available</h2>
-</section>
+</div>
 {% endif %}
+</section>
 
 <script type="application/json" data-live-initial-items>{{ live_items | tojson }}</script>
 <button class="secondary-button live-kiosk-exit" type="button" data-live-kiosk-exit hidden data-i18n="live.exit_full_screen_esc">Exit full screen (Esc)</button>
-
-<div class="live-solo-overlay" data-live-solo-overlay hidden>
-  <div class="live-solo-panel">
-    <div class="live-solo-header">
-      <h2 data-live-solo-title></h2>
-      <button class="icon-button" type="button" aria-label="Close" data-i18n-aria-label="common.close" data-live-solo-close>×</button>
-    </div>
-    <div class="live-solo-player" data-live-solo-player></div>
-  </div>
-</div>
 
 <script src="{{ ingress_prefix }}/static/vendor/hls.min.js?v={{ asset_version }}" defer></script>
 <script src="{{ ingress_prefix }}/static/video-player.js?v={{ asset_version }}" defer></script>

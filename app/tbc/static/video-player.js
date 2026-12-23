@@ -406,7 +406,9 @@
       let height = rect.height;
       let offsetX = 0;
       let offsetY = 0;
-      if (videoRatio > boxRatio) {
+      // "cover" fills the box and crops the picture, "contain" fits it in with bars.
+      const cover = getComputedStyle(this.video).objectFit === "cover";
+      if (videoRatio > boxRatio !== cover) {
         height = rect.width / videoRatio;
         offsetY = (rect.height - height) / 2;
       } else {

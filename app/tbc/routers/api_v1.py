@@ -365,10 +365,10 @@ async def api_v1_recording_media(request: Request, recording_id: int):
             filename=recording.get("file_name") or "clip.mp4",
             content_disposition_type="inline",
         )
-    url = presigned_url(recording)
+    url = await asyncio.to_thread(presigned_url, recording)
     if url:
         return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
-    webdav_response = _webdav_stream_response(recording, disposition="inline")
+    webdav_response = await asyncio.to_thread(_webdav_stream_response, recording, disposition="inline")
     if webdav_response:
         return webdav_response
     return JSONResponse({"error": "media not available"}, status_code=status.HTTP_404_NOT_FOUND)
@@ -384,10 +384,10 @@ async def api_v1_recording_snapshot(request: Request, recording_id: int):
     snapshot_path = recording.get("snapshot_path")
     if snapshot_path and Path(snapshot_path).exists():
         return FileResponse(snapshot_path, media_type="image/jpeg")
-    url = presigned_url(recording, snapshot=True)
+    url = await asyncio.to_thread(presigned_url, recording, snapshot=True)
     if url:
         return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
-    webdav_response = _webdav_stream_response(recording, snapshot=True, disposition="inline")
+    webdav_response = await asyncio.to_thread(_webdav_stream_response, recording, snapshot=True, disposition="inline")
     if webdav_response:
         return webdav_response
     return JSONResponse({"error": "snapshot not available"}, status_code=status.HTTP_404_NOT_FOUND)

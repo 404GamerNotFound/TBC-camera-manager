@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow" data-i18n="site_map.eyebrow">Site overview</p>
+    <h1 data-i18n="site_map.title">Site map</h1>
+  </div>
+  {% if role == 'admin' %}
+  <div class="button-row">
+    <button class="secondary-button" type="button" data-site-map-edit-toggle aria-expanded="false" data-i18n="site_map.edit">Edit</button>
+  </div>
+  {% endif %}
+</section>
+
+<p class="quiet-box" data-i18n="site_map.explanation">
+  Place camera markers on an uploaded floor plan or site photo to see live status at a glance
+  instead of scanning the camera list - click a marker to open that camera.
+</p>
+
+{% if role == 'admin' %}
+<form class="editor-form compact-form" method="post" action="{{ ingress_prefix }}/site-map/image" enctype="multipart/form-data" data-site-map-upload-form hidden>
+  <div class="section-title">
+    <h2 data-i18n="site_map.upload_title">Site image</h2>
+  </div>
+  <div class="form-grid">
+    <label class="span-2">
+      <span data-i18n="site_map.upload_label">Image file (JPEG, PNG, or WebP, up to 10 MB)</span>
+      <input type="file" name="image_file" accept="image/png,image/jpeg,image/webp" required>
+    </label>
+  </div>
+  <div class="form-actions">
+    <button class="primary-button" type="submit" data-i18n="site_map.upload_save">Upload</button>
+  </div>
+</form>
+{% endif %}
+
+{% if has_image %}
+<div class="site-map-layout" data-site-map-root>
+  <div class="site-map-image-wrap" data-site-map-image-wrap>
+    <img class="site-map-image" src="{{ ingress_prefix }}/site-map/image" alt="Site map" data-i18n-alt="site_map.title">
+    {% for camera in placed_cameras %}
+    <div class="site-map-marker {% if camera.last_probe_status == 'ok' %}is-ok{% elif camera.last_probe_status == 'warning' %}is-warning{% else %}is-error{% endif %}" data-site-map-marker data-camera-id="{{ camera.id }}" style="left: {{ camera.x_percent }}%; top: {{ camera.y_percent }}%;">
+      <span class="site-map-marker-dot" aria-hidden="true"></span>
+      <span class="site-map-marker-label">{{ camera.name }}</span>
+      <button class="site-map-marker-remove" type="button" data-site-map-remove="{{ camera.id }}" data-i18n-title="site_map.remove" title="Remove from map" hidden>&times;</button>
+    </div>
+    {% endfor %}
+  </div>
+  {% if role == 'admin' %}
+  <aside class="site-map-sidebar" data-site-map-sidebar hidden>
+    <h2 data-i18n="site_map.unplaced_title">Not yet placed</h2>
+    <ul class="site-map-unplaced-list" data-site-map-unplaced-list>
+      {% for camera in unplaced_cameras %}
+      <li data-unplaced-camera-id="{{ camera.id }}">
+        <span>{{ camera.name }}</span>
+        <button class="text-button" type="button" data-site-map-place="{{ camera.id }}" data-i18n="site_map.place">Place on map</button>
+      </li>
+      {% else %}
+      <li class="quiet-box" data-site-map-unplaced-empty data-i18n="site_map.all_placed">Every accessible camera is placed on the map</li>
+      {% endfor %}
+    </ul>
+  </aside>
+  {% endif %}
+</div>
+{% else %}
+<section class="empty-state">
+  <h2 data-i18n="site_map.no_image">No site image has been uploaded yet</h2>
+</section>
+{% endif %}
+
+<script src="{{ ingress_prefix }}/static/site-map.js?v={{ asset_version }}" defer></script>
+{% endblock %}

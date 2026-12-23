@@ -18,7 +18,7 @@
   // camera whose own player has drifted or needs to advance to its next segment.
   const RESYNC_INTERVAL_MS = 2000;
   const RESYNC_DRIFT_SECONDS = 1.5;
-  const NICE_INTERVALS = [4 * 3600, 2 * 3600, 3600, 1800, 900, 600, 300, 120, 60, 30, 15, 10, 5];
+  const NICE_INTERVALS = [1800, 3600, 2 * 3600, 3 * 3600, 4 * 3600, 6 * 3600];
 
   const hoursEl = root.querySelector("[data-sync-hours]");
   const lanesEl = root.querySelector("[data-sync-lanes]");

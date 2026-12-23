@@ -15,23 +15,23 @@ html.i18n-pending body {
 
 :root {
   color-scheme: dark;
-  --bg: #0f1416;
-  --surface: #161d20;
-  --surface-soft: #1e262a;
-  --text: #e7edf0;
-  --muted: #93a1a8;
-  --line: #2a343a;
-  --brand: #4c7bdc;
-  --brand-strong: #7fa6f7;
+  --bg: #0d0f13;
+  --surface: #15181e;
+  --surface-soft: #1e222a;
+  --text: #e8eaef;
+  --muted: #979fae;
+  --line: #272c36;
+  --brand: #2f74e8;
+  --brand-strong: #85b2ff;
   --accent: #e3a558;
-  --danger: #e06060;
+  --danger: #e5575c;
   --ok: #3ecf8e;
   --warn: #d69a42;
-  --shadow: 0 18px 45px rgba(0, 0, 0, 0.45);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
   --bs-body-color: var(--text);
   --bs-body-bg: var(--bg);
   --bs-primary: var(--brand);
-  --bs-primary-rgb: 76, 123, 220;
+  --bs-primary-rgb: 47, 116, 232;
   --bs-border-color: var(--line);
   --bs-border-radius: 8px;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -45,9 +45,7 @@ body {
   min-height: 100vh;
   margin: 0;
   color: var(--text);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgb(from var(--bg) r g b / 0) 360px),
-    var(--bg);
+  background: var(--bg);
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   line-height: 1.45;
 }
@@ -90,7 +88,7 @@ a {
   border-radius: 8px;
   color: white;
   background: var(--brand);
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .brand-name {
@@ -141,8 +139,8 @@ a {
   padding: 9px 13px;
   border: 1px solid transparent;
   border-radius: 8px;
-  color: var(--brand-strong);
-  font-weight: 800;
+  color: var(--text);
+  font-weight: 600;
 }
 
 .app-nav-list .nav-link:hover,
@@ -170,7 +168,7 @@ a {
   background: var(--danger);
   color: #fff;
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: 650;
   line-height: 1;
 }
 
@@ -192,7 +190,7 @@ a {
   padding: 7px 9px;
   border-radius: 7px;
   color: var(--text);
-  font-weight: 800;
+  font-weight: 650;
   /* Menu chrome stays left-to-right even for items whose own dir="rtl" is only
      there for correct Arabic/Persian/Urdu glyph shaping - without this,
      text-align defaults to "right" AND (since this is a grid container) the
@@ -265,7 +263,7 @@ a {
   color: var(--brand-strong);
   background: var(--surface-soft);
   font-size: 0.76rem;
-  font-weight: 900;
+  font-weight: 700;
 }
 
 .dropdown-item.active .nav-shortcut {
@@ -331,7 +329,7 @@ a {
   margin: 2px 9px 6px;
   color: var(--muted);
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: 650;
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
@@ -407,7 +405,7 @@ a {
   border-radius: 8px;
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 10px 26px rgba(31, 45, 39, 0.07);
+  box-shadow: 0 10px 26px rgba(16, 24, 40, 0.07);
 }
 
 .flash-success {
@@ -446,7 +444,7 @@ a {
   padding: 12px 14px;
   border-radius: 8px;
   border: 1px solid var(--line);
-  box-shadow: 0 12px 30px rgba(31, 45, 39, 0.18);
+  box-shadow: 0 12px 30px rgba(16, 24, 40, 0.18);
   font-size: 0.9rem;
   animation: tbc-toast-in 0.15s ease-out;
 }
@@ -586,15 +584,17 @@ section.diagnostic-note {
 .auth-panel h1,
 .page-heading h1 {
   margin: 0;
-  font-size: clamp(2.2rem, 5vw, 4.4rem);
-  line-height: 0.95;
+  font-size: 1.75rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
 }
 
 .eyebrow {
   margin: 0 0 10px;
   color: var(--brand);
   font-size: 0.78rem;
-  font-weight: 800;
+  font-weight: 650;
   text-transform: uppercase;
 }
 
@@ -668,7 +668,7 @@ textarea:focus {
 
 .plugin-install-prompt a {
   color: var(--brand-strong);
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .plugin-unavailable-note {
@@ -706,7 +706,7 @@ button,
   border: 1px solid transparent;
   border-radius: 7px;
   font: inherit;
-  font-weight: 800;
+  font-weight: 650;
   text-decoration: none;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
@@ -1038,7 +1038,7 @@ button:focus-visible {
 .cam-caption h2 {
   margin: 0;
   font-size: 1.05rem;
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: -0.01em;
   text-shadow: 0 1px 12px rgba(0, 0, 0, 0.4);
 }
@@ -1243,7 +1243,7 @@ dt {
 .fleet-stat .n {
   color: var(--text);
   font-size: 1.6rem;
-  font-weight: 800;
+  font-weight: 650;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
@@ -1268,14 +1268,14 @@ dt {
 
 dt {
   font-size: 0.75rem;
-  font-weight: 800;
+  font-weight: 650;
   text-transform: uppercase;
 }
 
 dd {
   margin: 4px 0 0;
   font-size: 1.45rem;
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .status-pill {
@@ -1288,7 +1288,7 @@ dd {
   color: var(--muted);
   background: var(--surface-soft);
   font-size: 0.78rem;
-  font-weight: 800;
+  font-weight: 650;
   white-space: nowrap;
 }
 
@@ -1440,8 +1440,8 @@ dd {
 }
 
 .camera-detail-heading h1 {
-  font-size: clamp(2.3rem, 5vw, 4.4rem);
-  line-height: 1.03;
+  font-size: 1.75rem;
+  line-height: 1.15;
 }
 
 .camera-heading-status {
@@ -1485,7 +1485,7 @@ dd {
   border-radius: 7px;
   color: var(--muted);
   background: transparent;
-  font-weight: 800;
+  font-weight: 650;
   white-space: nowrap;
 }
 
@@ -1564,7 +1564,7 @@ dd {
 
 .overview-metric > span {
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: 0.045em;
   text-transform: uppercase;
 }
@@ -1665,7 +1665,7 @@ dd {
   color: var(--brand-strong);
   background: color-mix(in srgb, var(--brand) 10%, transparent);
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: 650;
   white-space: nowrap;
 }
 
@@ -1816,7 +1816,7 @@ code {
   background: var(--brand);
   color: #fff;
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: 0.02em;
 }
 
@@ -1847,7 +1847,7 @@ code {
 
 .api-example-body .hint-text {
   margin: 0 0 6px;
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .api-example-body .code-block {
@@ -1927,7 +1927,7 @@ code {
 .api-access-label {
   color: var(--muted);
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -1947,7 +1947,7 @@ code {
 .api-access-endpoint > span {
   color: var(--muted);
   font-size: 0.72rem;
-  font-weight: 900;
+  font-weight: 700;
   letter-spacing: 0.04em;
 }
 
@@ -2414,7 +2414,7 @@ code {
   gap: 6px;
   color: var(--muted);
   font-size: 0.78rem;
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .source-filter-search input {
@@ -2436,7 +2436,7 @@ code {
   padding: 0;
   color: var(--muted);
   font-size: 0.75rem;
-  font-weight: 900;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -2684,7 +2684,7 @@ code {
   color: white;
   background: #111817;
   border-radius: 6px;
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .live-video {
@@ -2793,7 +2793,7 @@ code {
   background: var(--danger);
   color: white;
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: 0.04em;
 }
 
@@ -2894,19 +2894,6 @@ code {
   height: 30px;
 }
 
-.live-wall-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 14px;
-  padding: 4px 0;
-}
-
-.live-wall-controls .check-row {
-  gap: 6px;
-  font-size: 0.86rem;
-}
-
 .live-columns-select {
   width: auto;
   min-height: 38px;
@@ -2936,7 +2923,7 @@ code {
 .live-card-name {
   overflow: hidden;
   color: white;
-  font-weight: 800;
+  font-weight: 650;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2970,7 +2957,7 @@ code {
   color: white;
   background: rgba(0, 0, 0, 0.45);
   font-size: 0.76rem;
-  font-weight: 800;
+  font-weight: 650;
   line-height: 1;
   text-decoration: none;
   cursor: pointer;
@@ -2999,7 +2986,7 @@ code {
   color: rgba(255, 255, 255, 0.75);
   background: rgba(0, 0, 0, 0.45);
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: 650;
   line-height: 1;
   cursor: pointer;
   touch-action: none;
@@ -3040,7 +3027,7 @@ code {
 
 .live-card-error-details summary {
   cursor: pointer;
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .live-card-error-details pre {
@@ -3123,46 +3110,6 @@ body.live-kiosk .live-grid {
   opacity: 1;
 }
 
-.live-solo-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 35;
-  display: grid;
-  place-items: center;
-  padding: clamp(12px, 4vw, 48px);
-  background: rgba(10, 14, 12, 0.86);
-}
-
-.live-solo-overlay[hidden] {
-  display: none;
-}
-
-.live-solo-panel {
-  display: grid;
-  gap: 14px;
-  width: min(1400px, 100%);
-}
-
-.live-solo-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: white;
-}
-
-.live-solo-header h2 {
-  margin: 0;
-}
-
-.live-solo-player {
-  width: 100%;
-}
-
-.live-solo-player .tbc-player {
-  aspect-ratio: 16 / 9;
-  max-height: 80vh;
-}
-
 .live-channel-row {
   margin-bottom: 0;
 }
@@ -3178,7 +3125,7 @@ body.live-kiosk .live-grid {
   place-items: center;
   height: 100%;
   color: white;
-  font-weight: 800;
+  font-weight: 650;
   text-transform: uppercase;
 }
 
@@ -3210,7 +3157,7 @@ body.live-kiosk .live-grid {
   padding: 0 6px;
   color: var(--muted);
   font-size: 0.82rem;
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .checkbox-grid {
@@ -3233,7 +3180,7 @@ body.live-kiosk .live-grid {
 
 .section-title span {
   color: var(--muted);
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .performance-grid {
@@ -3263,7 +3210,7 @@ body.live-kiosk .live-grid {
 .performance-card-head span {
   color: var(--muted);
   font-size: 0.78rem;
-  font-weight: 800;
+  font-weight: 650;
   text-transform: uppercase;
 }
 
@@ -3317,7 +3264,7 @@ body.live-kiosk .live-grid {
   z-index: 20;
   display: grid;
   align-items: end;
-  background: rgba(30, 37, 34, 0.24);
+  background: rgba(16, 24, 40, 0.24);
 }
 
 .debug-drawer[hidden] {
@@ -3330,7 +3277,7 @@ body.live-kiosk .live-grid {
   overflow: hidden;
   border-top: 1px solid var(--line);
   background: var(--surface);
-  box-shadow: 0 -18px 45px rgba(31, 45, 39, 0.16);
+  box-shadow: 0 -18px 45px rgba(16, 24, 40, 0.16);
 }
 
 .debug-drawer-head {
@@ -3350,7 +3297,7 @@ body.live-kiosk .live-grid {
   margin-top: 3px;
   color: var(--muted);
   font-size: 0.82rem;
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .debug-list {
@@ -3375,7 +3322,7 @@ body.live-kiosk .live-grid {
 .debug-line-head {
   color: var(--muted);
   font-size: 0.74rem;
-  font-weight: 800;
+  font-weight: 650;
   text-transform: uppercase;
 }
 
@@ -3669,8 +3616,8 @@ tr:last-child td {
 }
 
 .compact-app .page-heading h1 {
-  font-size: clamp(2rem, 3.6vw, 3.35rem);
-  line-height: 1;
+  font-size: 1.55rem;
+  line-height: 1.15;
 }
 
 .compact-app .eyebrow {
@@ -4420,4 +4367,224 @@ tr:last-child td {
   flex: 1;
   color: var(--muted);
   font-size: 0.82rem;
+}
+
+.heatmap-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.heatmap-controls {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.heatmap-controls label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.heatmap-image-wrap {
+  position: relative;
+  max-width: 720px;
+  min-height: 200px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface);
+  line-height: 0;
+}
+
+.heatmap-image {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.heatmap-image-wrap .quiet-box {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 16px;
+  line-height: normal;
+}
+
+.health-history-panel {
+  display: grid;
+  gap: 10px;
+}
+
+.health-history-panel .section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.health-history-charts {
+  display: grid;
+  gap: 10px;
+}
+
+.health-availability-strip {
+  display: flex;
+  gap: 2px;
+  height: 18px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.health-availability-segment {
+  flex: 1;
+  min-width: 2px;
+}
+
+.health-availability-segment.is-ok {
+  background: var(--ok);
+}
+
+.health-availability-segment.is-warning {
+  background: var(--warn);
+}
+
+.health-availability-segment.is-error {
+  background: var(--danger);
+}
+
+.health-sparkline {
+  display: grid;
+  gap: 4px;
+}
+
+.health-sparkline-label {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.health-sparkline-svg {
+  width: 100%;
+  height: 60px;
+  display: block;
+}
+
+.health-sparkline-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.site-map-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 16px;
+  align-items: start;
+}
+
+.site-map-image-wrap {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface);
+  line-height: 0;
+}
+
+.site-map-image {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.site-map-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 3px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  font-size: 0.78rem;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+
+.site-map-layout.is-editing .site-map-marker {
+  cursor: grab;
+}
+
+.site-map-marker.is-dragging {
+  cursor: grabbing;
+  z-index: 5;
+}
+
+.site-map-marker-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.site-map-marker.is-ok .site-map-marker-dot {
+  background: var(--ok);
+}
+
+.site-map-marker.is-warning .site-map-marker-dot {
+  background: var(--warn);
+}
+
+.site-map-marker.is-error .site-map-marker-dot {
+  background: var(--danger);
+}
+
+.site-map-marker-remove {
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 0 0 0 2px;
+}
+
+.site-map-sidebar {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  background: var(--surface-soft);
+}
+
+.site-map-unplaced-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.site-map-unplaced-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .site-map-layout {
+    grid-template-columns: 1fr;
+  }
 }

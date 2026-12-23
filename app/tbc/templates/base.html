@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token }}">
-    <meta name="theme-color" content="#11615c">
+    <meta name="theme-color" content="#1668e3">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -14,6 +14,7 @@
     <link rel="apple-touch-icon" href="{{ ingress_prefix }}/static/icons/apple-touch-icon.png?v={{ asset_version }}">
     <title data-i18n="nav.page_title" data-i18n-params='{{ {"app_name": app_name} | tojson }}'>{{ app_name }} - TB Camera</title>
     <link href="{{ ingress_prefix }}/static/vendor/bootstrap.min.css?v={{ asset_version }}" rel="stylesheet">
+    <link rel="stylesheet" href="{{ ingress_prefix }}/static/ui.css?v={{ asset_version }}">
     {% if active_theme %}
     <link rel="stylesheet" href="{{ ingress_prefix }}/design/{{ active_theme.key }}/static/{{ active_theme.stylesheet }}?v={{ asset_version }}">
     {% if active_theme_dark %}
@@ -29,7 +30,7 @@
     <script src="{{ ingress_prefix }}/static/i18n.js?v={{ asset_version }}"></script>
   </head>
   {% set path = request.url.path %}
-  <body{% if username %} class="{{ 'live-view-page' if path.startswith('/live') else ('compact-app' if ui_preferences.compact_mode else '') }}"{% endif %}>
+  <body{% if username %} class="has-tabbar {{ 'live-view-page' if path.startswith('/live') else ('compact-app' if ui_preferences.compact_mode else '') }}"{% endif %}>
     <header class="topbar navbar navbar-expand-xl">
       <div class="container-fluid app-nav-container">
         <a class="brand navbar-brand" href="{{ ingress_prefix }}/cameras" aria-label="TBC Dashboard" data-i18n-aria-label="nav.dashboard_title">
@@ -37,7 +38,7 @@
           <span class="brand-name" data-i18n="nav.app_name">TB Camera</span>
         </a>
       {% if username %}
-      {% set cameras_active = path.startswith('/cameras') or path.startswith('/live') or path.startswith('/birdseye') or path.startswith('/cloud-accounts') %}
+      {% set cameras_active = path.startswith('/cameras') or path.startswith('/live') or path.startswith('/birdseye') or path.startswith('/cloud-accounts') or path.startswith('/site-map') %}
       {% set archive_active = path.startswith('/recordings') or path.startswith('/sd-card') or path.startswith('/timeline') or path.startswith('/activity') %}
       {% set storage_active = path.startswith('/storage') or path.startswith('/retention') %}
       {% set ops_active = path.startswith('/health') or path.startswith('/notifications') or path.startswith('/mqtt') or path.startswith('/homekit') or path.startswith('/automations') %}
@@ -68,6 +69,12 @@
                   <a class="dropdown-item{% if path.startswith('/birdseye') %} active{% endif %}" href="{{ ingress_prefix }}/birdseye">
                     <span class="nav-shortcut" aria-hidden="true">B</span>
                     <span data-i18n="birdseye.title">Birdseye</span>
+                  </a>
+                </li>
+                <li>
+                  <a class="dropdown-item{% if path.startswith('/site-map') %} active{% endif %}" href="{{ ingress_prefix }}/site-map">
+                    <span class="nav-shortcut" aria-hidden="true">M</span>
+                    <span data-i18n="site_map.title">Site map</span>
                   </a>
                 </li>
               </ul>
@@ -326,6 +333,28 @@
         </nav>
       </div>
     </footer>
+    <nav class="app-rail" aria-label="Main navigation" data-i18n-aria-label="nav.main">
+      <a href="{{ ingress_prefix }}/cameras"{% if path.startswith('/cameras') %} aria-current="page"{% endif %}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="M15 11l6-3v8l-6-3"/></svg>
+        <span data-i18n="nav.cameras">Cameras</span>
+      </a>
+      <a href="{{ ingress_prefix }}/live"{% if path.startswith('/live') %} aria-current="page"{% endif %}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.5"/><path d="M7.5 7.5a6.4 6.4 0 000 9M16.5 7.5a6.4 6.4 0 010 9M4.5 4.5a10.6 10.6 0 000 15M19.5 4.5a10.6 10.6 0 010 15"/></svg>
+        <span data-i18n="camera.live">Live</span>
+      </a>
+      <a href="{{ ingress_prefix }}/timeline"{% if path.startswith('/timeline') %} aria-current="page"{% endif %}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18v7H3zM12 5v15M7 9v7M17 9v7"/></svg>
+        <span data-i18n="base.timeline">Timeline</span>
+      </a>
+      <a href="{{ ingress_prefix }}/activity"{% if path.startswith('/activity') %} aria-current="page"{% endif %}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+        <span data-i18n="nav.activity">Activity</span>
+      </a>
+      <a href="{{ ingress_prefix }}/recordings"{% if path.startswith('/recordings') %} aria-current="page"{% endif %}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/></svg>
+        <span data-i18n="common.clips">Clips</span>
+      </a>
+    </nav>
     {% endif %}
     {% if username and role == 'admin' %}
     <aside class="debug-drawer" data-debug-drawer hidden aria-hidden="true" aria-label="Debug Log" data-i18n-aria-label="settings.debug_log">

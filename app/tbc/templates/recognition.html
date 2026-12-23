@@ -57,7 +57,7 @@
     {% for face in known_faces %}
     <article class="storage-item">
       <div class="card-header"><strong>{{ face.name }}</strong><span>{{ face.created_at | format_timestamp(ui_preferences) }}</span></div>
-      <form method="post" action="{{ ingress_prefix }}/recognition/faces/{{ face.id }}/delete"><button class="danger-button" type="submit" data-i18n="common.delete">Delete</button></form>
+      <form method="post" action="{{ ingress_prefix }}/recognition/faces/{{ face.id }}/delete" data-confirm-item="{{ face.name }}"><button class="danger-button" type="submit" data-i18n="common.delete">Delete</button></form>
     </article>
     {% else %}
     <p class="hint-text" data-i18n="recognition.no_known_faces_enrolled_yet">No known faces enrolled yet - every detected face will be reported as "unknown".</p>
@@ -85,7 +85,7 @@
         </div>
         <div class="form-actions"><button class="primary-button" type="submit" data-i18n="api_access.save">Save</button></div>
       </form>
-      <form method="post" action="{{ ingress_prefix }}/recognition/plates/{{ plate.id }}/delete"><button class="danger-button" type="submit" data-i18n="common.delete">Delete</button></form>
+      <form method="post" action="{{ ingress_prefix }}/recognition/plates/{{ plate.id }}/delete" data-confirm-item="{{ plate.plate_text }}"><button class="danger-button" type="submit" data-i18n="common.delete">Delete</button></form>
     </article>
     {% else %}
     <p class="hint-text" data-i18n="recognition.no_known_plates_yet_every">No known plates yet - every recognized plate will be reported as "unknown".</p>

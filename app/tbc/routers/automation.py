@@ -6,6 +6,8 @@ despite looking circular.
 """
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import Form, Request
 from fastapi.responses import HTMLResponse
 
@@ -171,7 +173,8 @@ async def test_automation(request: Request, rule_id: int):
         _set_flash(request, "automation.not_found", None, "error")
         return _redirect("/automations")
     try:
-        notifications.send_via_channel(
+        await asyncio.to_thread(
+            notifications.send_via_channel,
             channel,
             "TBC automation test",
             f"Test firing of automation rule \"{rule['name']}\".",

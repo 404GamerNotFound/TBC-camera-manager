@@ -135,7 +135,7 @@
       </form>
       <div class="button-row">
         <form method="post" action="{{ ingress_prefix }}/automations/{{ rule.id }}/test"><button class="secondary-button" type="submit" data-i18n="notification.test_button">Send test message</button></form>
-        <form method="post" action="{{ ingress_prefix }}/automations/{{ rule.id }}/delete"><button class="danger-button" type="submit" data-i18n="common.delete">Delete</button></form>
+        <form method="post" action="{{ ingress_prefix }}/automations/{{ rule.id }}/delete" data-confirm-item="{{ rule.name }}"><button class="danger-button" type="submit" data-i18n="common.delete">Delete</button></form>
       </div>
     </article>
     {% else %}

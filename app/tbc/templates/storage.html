@@ -148,7 +148,7 @@
           <button class="primary-button" type="submit" data-i18n="common.refresh">Refresh</button>
         </div>
       </form>
-      <form method="post" action="{{ ingress_prefix }}/storage/{{ target.id }}/delete">
+      <form method="post" action="{{ ingress_prefix }}/storage/{{ target.id }}/delete" data-confirm-item="{{ target.name }}">
         <button class="danger-button" type="submit" data-i18n="common.delete">Delete</button>
       </form>
     </article>

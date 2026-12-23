@@ -108,7 +108,7 @@
             </td>
             <td>
               {% if not token.revoked_at %}
-              <form method="post" action="{{ ingress_prefix }}/settings/api-tokens/{{ token.id }}/revoke">
+              <form method="post" action="{{ ingress_prefix }}/settings/api-tokens/{{ token.id }}/revoke" data-confirm data-confirm-item="{{ token.name }}">
                 <button class="secondary-button" type="submit" data-i18n="api.revoke_key">Revoke key</button>
               </form>
               {% endif %}

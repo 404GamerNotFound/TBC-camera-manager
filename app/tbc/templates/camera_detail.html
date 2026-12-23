@@ -28,7 +28,7 @@
     <form method="post" action="{{ ingress_prefix }}/cameras/{{ camera.id }}/refresh">
       <button class="primary-button" type="submit" data-i18n="common.refresh">Refresh</button>
     </form>
-    <form method="post" action="{{ ingress_prefix }}/cameras/{{ camera.id }}/delete">
+    <form method="post" action="{{ ingress_prefix }}/cameras/{{ camera.id }}/delete" data-confirm-item="{{ camera.name }}">
       <button class="danger-button" type="submit" data-i18n="common.delete">Delete</button>
     </form>
   </div>
@@ -88,6 +88,24 @@
     <small>{{ channels | length }} <span data-i18n="camera.channels">channels</span> · {{ detections | selectattr('supported') | list | length }} <span data-i18n="camera.detections_lower">detections</span></small>
   </div>
 </section>
+
+<section class="health-history-panel" data-health-history data-camera-id="{{ camera.id }}">
+  <div class="section-title">
+    <h2 data-i18n="health_history.title">Health history</h2>
+    <select data-health-history-window>
+      <option value="24h" selected data-i18n="heatmap.window_24h">Last 24 hours</option>
+      <option value="7d" data-i18n="heatmap.window_7d">Last 7 days</option>
+      <option value="30d" data-i18n="heatmap.window_30d">Last 30 days</option>
+    </select>
+  </div>
+  <p class="hint-text" data-i18n="health_history.hint">
+    Availability and, where the camera reports them, CPU load and bitrate over time - degrading trends are visible here before a camera goes fully offline.
+  </p>
+  <div class="health-history-charts" data-health-history-charts>
+    <span class="quiet-box" data-health-history-empty hidden data-i18n="health_history.no_data">Not enough history yet</span>
+  </div>
+</section>
+
 {% if camera.stream_uri %}
 <section class="stream-line">
   <span data-i18n="camera.stream">Stream</span>
@@ -776,6 +794,39 @@
     </ul>
     <script type="application/json" data-zone-initial>{{ detection_zones | tojson }}</script>
   </div>
+
+  <div class="heatmap-panel" data-heatmap-panel data-camera-id="{{ camera.id }}">
+    <div class="section-title">
+      <h2 data-i18n="heatmap.title">Detection heatmap</h2>
+    </div>
+    <p class="hint-text" data-i18n="heatmap.hint">
+      Shows where detections have concentrated over the selected period, overlaid on the latest camera image.
+    </p>
+    <div class="heatmap-controls">
+      <label>
+        <span data-i18n="heatmap.window">Period</span>
+        <select data-heatmap-window>
+          <option value="24h" data-i18n="heatmap.window_24h">Last 24 hours</option>
+          <option value="7d" selected data-i18n="heatmap.window_7d">Last 7 days</option>
+          <option value="30d" data-i18n="heatmap.window_30d">Last 30 days</option>
+          <option value="all" data-i18n="heatmap.window_all">All time</option>
+        </select>
+      </label>
+      <label>
+        <span data-i18n="common.class">Class</span>
+        <select data-heatmap-class>
+          <option value="all" data-i18n="common.all_classes">All classes</option>
+          {% for key, label in detection_key_labels.items() %}
+          <option value="{{ key }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+    <div class="heatmap-image-wrap">
+      <img class="heatmap-image" data-heatmap-image alt="Detection heatmap" data-i18n-alt="heatmap.title">
+      <span class="quiet-box" data-heatmap-empty hidden data-i18n="heatmap.no_data">No detections recorded for this period yet</span>
+    </div>
+  </div>
 </div>
   {% endif %}
 
@@ -839,7 +890,7 @@
         <input type="hidden" name="channel" value="{{ selected_control_channel }}">
         <button class="secondary-button" type="submit">{{ preset_name }}</button>
       </form>
-      <form method="post" action="{{ ingress_prefix }}/cameras/{{ camera.id }}/control/ptz-preset-delete" data-control-form>
+      <form method="post" action="{{ ingress_prefix }}/cameras/{{ camera.id }}/control/ptz-preset-delete" data-confirm data-control-form>
         <input type="hidden" name="preset" value="{{ preset_id }}">
         <input type="hidden" name="channel" value="{{ selected_control_channel }}">
         <button class="text-button" type="submit" data-i18n="camera.ptz_preset_delete_named" data-i18n-params='{{ {"name": preset_name} | tojson }}'>Delete {{ preset_name }}</button>
@@ -1024,7 +1075,7 @@
       {% for mask in control_state.privacy_masks %}
       <li>
         <span data-i18n="camera.privacy_mask_point_count" data-i18n-params='{{ {"count": mask.points | length} | tojson }}'>{{ mask.points | length }} points</span>
-        <form method="post" action="{{ ingress_prefix }}/cameras/{{ camera.id }}/control/privacy-mask-delete" data-control-form>
+        <form method="post" action="{{ ingress_prefix }}/cameras/{{ camera.id }}/control/privacy-mask-delete" data-confirm data-control-form>
           <input type="hidden" name="token" value="{{ mask.token }}">
           <input type="hidden" name="channel" value="{{ selected_control_channel }}">
           <button class="text-button" type="submit" data-i18n="common.delete">Delete</button>
@@ -1341,4 +1392,5 @@
 <script src="{{ ingress_prefix }}/static/vendor/hls.min.js?v={{ asset_version }}" defer></script>
 <script src="{{ ingress_prefix }}/static/video-player.js?v={{ asset_version }}" defer></script>
 {% endif %}<script src="{{ ingress_prefix }}/static/camera-detail.js?v={{ asset_version }}" defer></script>
+<script src="{{ ingress_prefix }}/static/camera-health.js?v={{ asset_version }}" defer></script>
 {% endblock %}

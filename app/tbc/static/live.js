@@ -9,10 +9,8 @@
   const layoutForm = document.querySelector("[data-live-layout-form]");
   const rotationToggle = document.querySelector("[data-live-rotation-toggle]");
   const grid = document.querySelector("[data-live-grid]");
-  const soloOverlay = document.querySelector("[data-live-solo-overlay]");
-  const soloTitle = document.querySelector("[data-live-solo-title]");
-  const soloPlayerContainer = document.querySelector("[data-live-solo-player]");
-  const soloCloseButton = document.querySelector("[data-live-solo-close]");
+  const columnButtons = [...document.querySelectorAll("[data-live-columns-choice]")];
+  const unfocusButton = document.querySelector("[data-live-unfocus]");
   const initialItemsElement = document.querySelector("[data-live-initial-items]");
 
   const initialItems = (() => {
@@ -43,8 +41,7 @@
   const byKey = new Map(cards.map((card) => [card.dataset.liveKey, card]));
   const latestItems = new Map();
   let pollTimer = null;
-  let soloPlayer = null;
-  let soloKey = null;
+  let focusedKey = null;
 
   // --- WebRTC (go2rtc) transport preference --------------------------------
   // The admin-side toggle (live.html's layout form) only decides whether
@@ -118,8 +115,7 @@
 
   // Builds the TBCPlayer options for a live item, including the WebRTC
   // connect-timeout/drop fallback wiring when the chosen transport is
-  // "webrtc". Shared by the grid tiles and the solo overlay so both honor the
-  // same per-tile transport preference and fallback behavior.
+  // "webrtc".
   const makeLiveOptions = (item, cameraId, channel, canControl, onFallback) => {
     const transport = getPreferredTransport(item);
     const src = transport === "webrtc" ? item.webrtc_offer_url : item.playlist_url;
@@ -219,6 +215,7 @@
     latestItems.set(item.key, item);
     const card = byKey.get(item.key);
     if (!card) return;
+    card.dataset.liveState = item.status;
     const pill = card.querySelector("[data-live-status]");
     const message = card.querySelector("[data-live-message]");
     const errorDetails = card.querySelector("[data-live-error-details]");
@@ -328,71 +325,99 @@
   };
 
   // --- Fullscreen / kiosk mode -------------------------------------------
-  const isFullscreen = () => !!document.fullscreenElement;
-
-  const applyKioskState = () => {
-    const active = isFullscreen();
+  const setKiosk = (active) => {
     document.body.classList.toggle("live-kiosk", active);
     if (kioskExitButton) kioskExitButton.hidden = !active;
+    layoutChanged();
+  };
+
+  const leaveKiosk = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else setKiosk(false);
   };
 
   fullscreenButton?.addEventListener("click", () => {
-    if (isFullscreen()) {
-      document.exitFullscreen?.();
-    } else {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    }
+    const root = document.documentElement;
+    // iPhones and some embedded browsers have no page fullscreen: still hide the app's own bars.
+    if (!root.requestFullscreen) setKiosk(true);
+    else root.requestFullscreen().catch(() => setKiosk(true));
   });
 
-  kioskExitButton?.addEventListener("click", () => {
-    document.exitFullscreen?.();
-  });
+  kioskExitButton?.addEventListener("click", leaveKiosk);
 
-  document.addEventListener("fullscreenchange", applyKioskState);
+  // A single player going fullscreen fires this too; only the whole page is the kiosk.
+  document.addEventListener("fullscreenchange", () => setKiosk(document.fullscreenElement === document.documentElement));
 
-  // --- Solo / focused view -------------------------------------------------
-  const closeSolo = () => {
-    if (soloPlayer) {
-      soloPlayer.destroy();
-      soloPlayer = null;
-    }
-    soloKey = null;
-    if (soloPlayerContainer) soloPlayerContainer.innerHTML = "";
-    if (soloOverlay) soloOverlay.hidden = true;
+  // --- Columns -------------------------------------------------------------
+  // The administrator's layout is the default; a viewer can pick another number of columns for
+  // this browser. Tiles never span more columns than there are, or the grid would grow sideways.
+  const COLUMNS_STORAGE_KEY = "tbc-live-columns";
+  const phone = window.matchMedia("(max-width: 760px)");
+  let columns = 3;
+
+  // Detection boxes are drawn for the player's current size and are redrawn on resize.
+  const layoutChanged = () => window.dispatchEvent(new Event("resize"));
+
+  const applySpan = (card, columnSpan, rowSpan) => {
+    const width = Math.min(columns, columnSpan);
+    card.style.gridColumn = `span ${width}`;
+    card.style.gridRow = `span ${phone.matches ? width : rowSpan}`;
   };
 
-  const openSolo = (key) => {
-    const item = latestItems.get(key);
-    const card = byKey.get(key);
-    if (!item || !card || item.status !== "running" || !soloOverlay || !soloPlayerContainer) return;
-    closeSolo();
-    soloKey = key;
-    if (soloTitle) soloTitle.textContent = card.dataset.liveName || item.name || "";
-    const video = document.createElement("video");
-    video.className = "live-video";
-    soloPlayerContainer.appendChild(video);
-    const player = card.querySelector("[data-live-player]");
-    const cameraId = player?.dataset.cameraId;
-    const canControl = player?.dataset.canControl === "1" && !!item.ptz_supported;
-    const options = makeLiveOptions(
-      item,
-      cameraId,
-      Number(player?.dataset.controlChannel || 0),
-      canControl,
-      () => {
-        if (soloKey === key) openSolo(key);
-      }
-    );
-    soloPlayer = new window.TBCPlayer(video, options);
-    soloOverlay.hidden = false;
+  const applyColumns = () => {
+    const stored = window.localStorage.getItem(COLUMNS_STORAGE_KEY) || "";
+    const choice = columnButtons.some((button) => button.dataset.liveColumnsChoice === stored) ? stored : "";
+    columnButtons.forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.liveColumnsChoice === choice));
+    });
+    if (phone.matches) columns = choice ? 2 : 1;
+    else columns = Number(choice || grid.dataset.liveColumns || 3);
+    grid.style.setProperty("--live-columns", columns);
+    cards.forEach((card) => applySpan(card, Number(card.dataset.columnSpan || 1), Number(card.dataset.rowSpan || 1)));
+    applyRotation();
+    layoutChanged();
+  };
+
+  columnButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      window.localStorage.setItem(COLUMNS_STORAGE_KEY, button.dataset.liveColumnsChoice);
+      applyColumns();
+    });
+  });
+  phone.addEventListener("change", () => applyColumns());
+
+  // --- Focus: one camera large, the others next to it ------------------------
+  // Only CSS changes, so every stream keeps playing. The camera is kept in the address, so a
+  // reload or a bookmark opens the same view.
+  const setFocus = (key) => {
+    focusedKey = byKey.has(key) ? key : null;
+    grid.classList.toggle("is-focus", !!focusedKey);
+    cards.forEach((card) => {
+      const focused = card.dataset.liveKey === focusedKey;
+      card.classList.toggle("is-focused", focused);
+      card.querySelector("[data-live-focus]")?.setAttribute("aria-pressed", String(focused));
+    });
+    document.querySelectorAll("[data-live-rotation-control], [data-live-columns-control]").forEach((control) => {
+      control.hidden = !!focusedKey;
+    });
+    if (unfocusButton) unfocusButton.hidden = !focusedKey;
+    // The large picture is at the top of the page, the selected tile may have been far
+    // below. Not animated: the page gets shorter in the same step, which cancels the animation.
+    if (focusedKey) window.scrollTo({ top: 0, behavior: "instant" });
+    const { pathname, search } = window.location;
+    window.history.replaceState(null, "", pathname + search + (focusedKey ? `#${focusedKey}` : ""));
+    applyRotation();
+    layoutChanged();
   };
 
   cards.forEach((card) => {
     const key = card.dataset.liveKey;
-    const shell = card.querySelector("[data-live-expand]");
-    shell?.addEventListener("click", (event) => {
-      if (event.target.closest(".tbc-player-bar, .tbc-ptz, button, input, a")) return;
-      openSolo(key);
+    card.querySelector("[data-live-expand]")?.addEventListener("click", (event) => {
+      if (key === focusedKey || event.target.closest(".tbc-player-bar, .tbc-ptz, button, input, a")) return;
+      setFocus(key);
+    });
+    card.querySelector("[data-live-focus]")?.addEventListener("click", () => {
+      setFocus(key === focusedKey ? null : key);
     });
     card.querySelectorAll("[data-live-transport-btn]").forEach((button) => {
       button.addEventListener("click", (event) => {
@@ -408,12 +433,12 @@
     });
   });
 
-  soloCloseButton?.addEventListener("click", closeSolo);
-  soloOverlay?.addEventListener("click", (event) => {
-    if (event.target === soloOverlay) closeSolo();
-  });
+  unfocusButton?.addEventListener("click", () => setFocus(null));
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && soloOverlay && !soloOverlay.hidden) closeSolo();
+    // While the browser is in fullscreen it handles Escape itself.
+    if (event.key !== "Escape" || document.fullscreenElement || document.querySelector("dialog[open]")) return;
+    if (focusedKey) setFocus(null);
+    else if (document.body.classList.contains("live-kiosk")) setKiosk(false);
   });
 
   // --- Admin: drag-to-resize card corner ------------------------------------
@@ -425,9 +450,8 @@
   const RESIZE_ROW_STEP_PX = 90;
 
   document.querySelectorAll("[data-live-resize-handle]").forEach((handle) => {
-    const key = handle.dataset.liveKey;
-    const card = byKey.get(key);
-    if (!card) return;
+    const card = handle.closest("[data-live-card]");
+    const key = card.dataset.liveKey;
 
     const saveSpan = async (columnSpan, rowSpan) => {
       try {
@@ -450,8 +474,8 @@
       event.preventDefault();
       const startX = event.clientX;
       const startY = event.clientY;
-      const startColumnSpan = Number(handle.dataset.columnSpan || 1);
-      const startRowSpan = Number(handle.dataset.rowSpan || 1);
+      const startColumnSpan = Number(card.dataset.columnSpan || 1);
+      const startRowSpan = Number(card.dataset.rowSpan || 1);
       let columnSpan = startColumnSpan;
       let rowSpan = startRowSpan;
       card.classList.add("is-resizing");
@@ -461,16 +485,16 @@
         const deltaY = moveEvent.clientY - startY;
         columnSpan = Math.max(1, Math.min(4, startColumnSpan + Math.round(deltaX / RESIZE_COLUMN_STEP_PX)));
         rowSpan = Math.max(1, Math.min(4, startRowSpan + Math.round(deltaY / RESIZE_ROW_STEP_PX)));
-        card.style.gridColumn = `span ${columnSpan}`;
-        card.style.gridRow = `span ${rowSpan}`;
+        applySpan(card, columnSpan, rowSpan);
       };
 
       const onUp = () => {
         document.removeEventListener("pointermove", onMove);
         document.removeEventListener("pointerup", onUp);
         card.classList.remove("is-resizing");
-        handle.dataset.columnSpan = String(columnSpan);
-        handle.dataset.rowSpan = String(rowSpan);
+        card.dataset.columnSpan = String(columnSpan);
+        card.dataset.rowSpan = String(rowSpan);
+        layoutChanged();
         if (columnSpan !== startColumnSpan || rowSpan !== startRowSpan) {
           saveSpan(columnSpan, rowSpan);
         }
@@ -489,9 +513,8 @@
     ordered.forEach((card, index) => {
       card.dataset.sortOrder = String(index);
       const key = card.dataset.liveKey;
-      const resizeHandle = card.querySelector("[data-live-resize-handle]");
-      const columnSpan = Number(resizeHandle?.dataset.columnSpan || 1);
-      const rowSpan = Number(resizeHandle?.dataset.rowSpan || 1);
+      const columnSpan = Number(card.dataset.columnSpan || 1);
+      const rowSpan = Number(card.dataset.rowSpan || 1);
       fetchJson("/api/live/layout/item", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
@@ -553,10 +576,11 @@
 
   const applyRotation = () => {
     window.clearInterval(rotationTimer);
-    const columns = Number(grid?.dataset.liveColumns || 3);
-    const seconds = Number(grid?.dataset.rotationSeconds || 15);
+    const seconds = Number(grid.dataset.rotationSeconds || 15);
     const pageSize = Math.max(1, columns * columns);
-    const enabled = !!rotationToggle?.checked;
+    const enabled = !!rotationToggle?.checked && !focusedKey;
+    // Tiles can have been dragged into another order since the page loaded.
+    const ordered = [...grid.querySelectorAll("[data-live-card]")];
     if (!enabled || cards.length <= pageSize) {
       cards.forEach((card) => {
         card.hidden = false;
@@ -565,7 +589,7 @@
     }
     const pageCount = Math.ceil(cards.length / pageSize);
     const showPage = (page) => {
-      cards.forEach((card, index) => {
+      ordered.forEach((card, index) => {
         card.hidden = Math.floor(index / pageSize) !== page;
       });
     };
@@ -578,7 +602,9 @@
   };
 
   rotationToggle?.addEventListener("change", applyRotation);
-  applyRotation();
+  applyColumns();
+  grid.style.setProperty("--live-others", Math.max(1, cards.length - 1));
+  if (byKey.has(window.location.hash.slice(1))) setFocus(window.location.hash.slice(1));
 
   refreshButton?.addEventListener("click", () => {
     refresh().catch((error) => {
