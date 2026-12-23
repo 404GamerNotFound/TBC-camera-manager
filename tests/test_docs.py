@@ -24,6 +24,7 @@ EXPECTED_DOCUMENTS = {
     "plugin-sources.md",
     "release-notes-v0.12.0.md",
     "release-notes-v0.13.0.md",
+    "release-notes-v0.13.1.md",
     "user-guide.md",
 }
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.1 - "Security updates"
 - Security: updated Pillow to 13 and the bundled pip to 26.3.1, which fix several known
   vulnerabilities in image decoding and in packages pip brings along.
 - Fixed the Coral image no longer building because Google shut down its package repository. The same

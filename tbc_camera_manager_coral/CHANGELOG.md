@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.1 - "Security updates"
+
+- Kept the Coral Home Assistant app in version lockstep with the standard
+  0.13.1 release, including the updated image libraries.
+- The Edge TPU runtime now comes from Google's release archive, because Google
+  shut down the package repository used before.
+
 ## 0.13.0 - "Timeline, live wall & privacy"
 
 - Kept the Coral Home Assistant app in version lockstep with the standard
