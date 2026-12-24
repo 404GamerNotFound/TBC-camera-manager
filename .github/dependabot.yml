@@ -11,6 +11,17 @@ updates:
       time: "04:15"
       timezone: Europe/Berlin
     open-pull-requests-limit: 10
+    ignore:
+      # mcp 2.x removed mcp.server.fastmcp, so the app does not start with it.
+      - dependency-name: "mcp"
+        versions:
+          - ">=2"
+      # numpy 2.3+ wheels crash on CPUs without the newer instruction sets
+      # (issue #31). This also pauses numpy pull requests for
+      # requirements-gpu.txt, which Dependabot cannot treat separately.
+      - dependency-name: "numpy"
+        versions:
+          - ">=2.3"
     groups:
       python-minor-and-patch:
         patterns:
