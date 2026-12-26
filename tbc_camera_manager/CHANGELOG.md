@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.2 - "SD card playback"
 - Fixed SD-card clips not being playable on the timeline when TBC had its own recording of the same
   moment. Clicking the strip below the track now plays the clip from the SD card.
 - The timeline now shows whether the SD card is being read, is empty, or why reading it failed.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.2 - "SD card playback"
+
+- Kept the Coral Home Assistant app in version lockstep with the standard
+  0.13.2 release, including the SD-card fixes on the timeline.
+
 ## 0.13.1 - "Security updates"
 
 - Kept the Coral Home Assistant app in version lockstep with the standard
