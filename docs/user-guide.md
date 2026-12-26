@@ -159,6 +159,9 @@ for one camera and day. The playhead stays in the middle and the footage moves u
 - Scroll, pinch, or use the slider to zoom between 24 hours and 5 minutes.
 - Point at an event to see its preview image; the list on the right shows all events of the day.
 - Filter by person, vehicle, animal, motion, or other. Previous/next event follows the filter.
+- SD-card clips appear as a thin strip below the track. Click the strip to play the clip from the
+  camera, even when TBC has its own recording of the same moment. If the camera cannot be read, the
+  reason is shown next to the **SD card** checkbox; switch it off and on to try again.
 - Playback continues with the next recording. Switching the camera keeps the selected moment.
 - Keyboard (track focused): arrow keys move 10 seconds (with Shift one minute), Page Up/Down jump
   between events, `+`/`-` zoom, and Space plays or pauses.

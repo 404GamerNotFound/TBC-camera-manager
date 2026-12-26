@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- Fixed SD-card clips not being playable on the timeline when TBC had its own recording of the same
+  moment. Clicking the strip below the track now plays the clip from the SD card.
+- The timeline now shows whether the SD card is being read, is empty, or why reading it failed.
+  Switching the SD card off and on tries again.
+
 ## 0.13.1 - "Security updates"
 - Security: updated Pillow to 13 and the bundled pip to 26.3.1, which fix several known
   vulnerabilities in image decoding and in packages pip brings along.

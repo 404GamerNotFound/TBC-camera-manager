@@ -789,6 +789,14 @@ main:has(> .nvr) {
   font-weight: 600;
 }
 
+.nvr-sd-status {
+  min-width: 0;
+  margin-inline: 12px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
 #nvr .nvr-check input {
   width: 16px;
   height: 16px;

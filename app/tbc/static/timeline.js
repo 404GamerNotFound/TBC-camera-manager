@@ -394,7 +394,9 @@
     if (event.type === "pointercancel") return;
     const box = canvas.getBoundingClientRect();
     const marker = event.clientY - box.top < TRACK_TOP && markerAt(event.clientX - box.left);
+    const sdClip = sdClipAt(event, box);
     if (marker) load(marker.item, 0, true);
+    else if (sdClip) load(sdClip, 0, true);
     else seek(secondsAt(event.clientX), { play: true, snap: span * 0.02 });
   }
   canvas.addEventListener("pointerup", release);
@@ -402,6 +404,16 @@
   canvas.addEventListener("pointerleave", () => preview.hide());
 
   const markerAt = (x) => markers.find((marker) => Math.abs(marker.x - x) <= 13);
+
+  // SD clips have their own strip below the track. Looked up separately, because a local
+  // recording of the same moment takes precedence everywhere else.
+  function sdClipAt(event, box) {
+    if (event.clientY - box.top < TRACK_TOP + TRACK_HEIGHT) return null;
+    const seconds = secondsAt(event.clientX);
+    const distance = (item) => Math.max(item.start - seconds, seconds - item.end, 0);
+    const nearest = sdItems().reduce((best, item) => (!best || distance(item) < distance(best) ? item : best), null);
+    return nearest && distance(nearest) <= (6 / box.width) * span ? nearest : null;
+  }
 
   function hover(event) {
     if (event.pointerType !== "mouse") return;
@@ -412,11 +424,13 @@
     const tolerance = (4 / box.width) * span;
     const item = marker
       ? marker.item
-      : shownEvents().find((entry) => entry.start - tolerance <= seconds && entry.end + tolerance >= seconds);
+      : sdClipAt(event, box) ||
+        shownEvents().find((entry) => entry.start - tolerance <= seconds && entry.end + tolerance >= seconds);
+    const label = item && (item.source === "sdcard" ? `${t("base.sd_card")} · ${item.label}` : eventLabel(item));
     preview.show(
       event.clientX,
       box.top - 26, // above the clock on the playhead
-      item ? `${eventLabel(item)} · ${clock(item.start)}` : clock(seconds),
+      item ? `${label} · ${clock(item.start)}` : clock(seconds),
       item && item.snapshot_url
     );
   }
@@ -528,17 +542,25 @@
   // ---- SD card (loaded on demand, the camera has to be asked) -------------------------------------------------
 
   let sdRequested = false;
+  let sdMessage = () => "";
+  function showSdStatus(message = sdMessage) {
+    sdMessage = message;
+    const status = $("sd-status");
+    if (status) status.textContent = sdToggle?.checked ? sdMessage() : "";
+  }
+
   async function loadSdCard() {
     if (sdRequested || !data.sd_card_available || !data.camera_id) return;
     sdRequested = true;
+    showSdStatus(() => t("sd_card.loading_sd_card_content"));
     try {
       const params = new URLSearchParams({ camera_id: String(data.camera_id), date_from: data.day, date_to: data.day });
       const response = await fetch(tbcUrl(`/api/sd-card/recordings?${params}`), {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
       });
-      if (!response.ok) return;
-      const payload = await response.json();
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || "");
       const iso = (value) => String(value).replace(" ", "T");
       sdCard = toItems(
         (payload.recordings || [])
@@ -554,13 +576,18 @@
           })),
         "sdcard"
       );
+      showSdStatus(() => (sdCard.length ? "" : t("sd_card.no_sd_card_recordings_found")));
       if (!current && gap.hidden === false) start();
       draw();
-    } catch (_) {
-      // Camera not reachable: the timeline still works with local recordings.
+    } catch (error) {
+      // The timeline still works with local recordings. Switching the SD card off and on
+      // again asks the camera once more.
+      sdRequested = false;
+      showSdStatus(() => error.message || t("sd_card.load_failed"));
     }
   }
   sdToggle?.addEventListener("change", () => {
+    showSdStatus();
     if (sdToggle.checked) loadSdCard();
     draw();
   });
@@ -606,6 +633,7 @@
   function renderTexts() {
     chips.render();
     renderList();
+    showSdStatus();
     setSpan(span);
   }
 
