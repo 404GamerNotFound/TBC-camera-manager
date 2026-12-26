@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.3 - "Faster SD card view"
+- Fixed SD-card recordings staying invisible on the activity page while a single camera was slow or
+  unreachable. Each camera's clips now appear as soon as it answers, and the page shows the progress
+  and which cameras could not be read, with the reason.
+- UI: the activity page and the timeline show an animation while SD cards are being read.
+- SD cards of cameras on the same recorder are read one after another, and a camera that does not
+  answer is given up on after 60 seconds.
+
 ## 0.13.2 - "SD card playback"
 - Fixed SD-card clips not being playable on the timeline when TBC had its own recording of the same
   moment. Clicking the strip below the track now plays the clip from the SD card.

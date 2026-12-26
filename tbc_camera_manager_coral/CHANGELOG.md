@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.3 - "Faster SD card view"
+
+- Kept the Coral Home Assistant app in version lockstep with the standard
+  0.13.3 release, including the SD-card fixes on the activity page.
+
 ## 0.13.2 - "SD card playback"
 
 - Kept the Coral Home Assistant app in version lockstep with the standard
