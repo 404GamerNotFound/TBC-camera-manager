@@ -167,7 +167,8 @@ for one camera and day. The playhead stays in the middle and the footage moves u
   between events, `+`/`-` zoom, and Space plays or pauses.
 
 **Activity** provides a cross-camera view of event clips for one day and can
-optionally include SD-card items. Selecting an event opens the timeline at that moment.
+optionally include SD-card items. Selecting an event opens the timeline at that moment. SD-card items
+appear camera by camera as each one answers; cameras that cannot be read are listed with the reason.
 
 ## Camera SD cards
 

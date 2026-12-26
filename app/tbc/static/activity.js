@@ -21,6 +21,7 @@
   const lanesEl = root.querySelector("[data-activity-lanes]");
   const countEl = root.querySelector("[data-activity-count]");
   const emptyHintEl = root.querySelector("[data-activity-empty]");
+  const sdStatusEl = root.querySelector("[data-activity-sd-status]");
   const toggleSdCard = root.querySelector('[data-activity-toggle="sdcard"]');
 
   const sdState = {};
@@ -109,6 +110,9 @@
       label.href = tbcUrl(`/timeline?camera_id=${camera.id}&day=${day}`);
       const track = document.createElement("div");
       track.className = "nvr-lane-track";
+      const isLoading = Boolean(showSd && sdState[camera.id]?.loading);
+      track.classList.toggle("is-loading", isLoading);
+      track.setAttribute("aria-busy", String(isLoading));
       lane.append(label, track);
 
       const items = [
@@ -144,13 +148,15 @@
     });
 
     updateCountAndHint(showSd);
+    renderSdStatus(showSd);
   }
 
   async function loadSdCardForCamera(camera) {
     if (!camera.sd_card_available) return;
     let entry = sdState[camera.id];
-    if (entry && (entry.loaded || entry.loading)) return entry.promise;
-    entry = sdState[camera.id] = { loaded: false, loading: true, items: [], promise: null };
+    // A failed camera is asked again when the checkbox is switched off and on.
+    if (entry && !entry.error) return entry.promise;
+    entry = sdState[camera.id] = { loading: true, items: [], error: "", promise: null };
     entry.promise = (async () => {
       try {
         const params = new URLSearchParams({ camera_id: String(camera.id), date_from: day, date_to: day });
@@ -172,22 +178,45 @@
               source: "sdcard",
             }));
         } else {
-          console.error(`[activity] SD card fetch for camera ${camera.id} failed (${response.status}):`, payload.error || payload);
+          entry.error = payload.error || window.tbcI18n.t("sd_card.load_failed");
         }
       } catch (error) {
-        // network/camera error: leave this camera's SD lane empty rather than breaking the page
-        console.error(`[activity] SD card fetch for camera ${camera.id} threw:`, error);
+        entry.error = window.tbcI18n.t("sd_card.load_failed");
       } finally {
         entry.loading = false;
-        entry.loaded = true;
+        // Right away: an unreachable camera must not hold back the clips of the others.
+        renderLanes();
       }
     })();
     return entry.promise;
   }
 
-  async function loadAllSdCard() {
-    await Promise.all(cameras.filter((camera) => camera.sd_card_available).map(loadSdCardForCamera));
+  function loadAllSdCard() {
+    cameras.forEach(loadSdCardForCamera);
     renderLanes();
+  }
+
+  function renderSdStatus(showSd) {
+    if (!sdStatusEl) return;
+    const asked = showSd ? cameras.filter((camera) => sdState[camera.id]) : [];
+    const loading = asked.filter((camera) => sdState[camera.id].loading);
+    const lines = asked
+      .filter((camera) => sdState[camera.id].error)
+      .map((camera) => `${camera.name}: ${sdState[camera.id].error}`);
+    if (loading.length) {
+      const t = window.tbcI18n.t;
+      lines.unshift(`${t("sd_card.loading_sd_card_content")} (${asked.length - loading.length}/${asked.length})`);
+    } else if (asked.length && !lines.length && !asked.some((camera) => sdState[camera.id].items.length)) {
+      lines.push(window.tbcI18n.t("sd_card.no_sd_card_recordings_found"));
+    }
+    sdStatusEl.classList.toggle("is-loading", loading.length > 0);
+    sdStatusEl.replaceChildren(
+      ...lines.map((line) => {
+        const row = document.createElement("p");
+        row.textContent = line;
+        return row;
+      })
+    );
   }
 
   if (toggleSdCard) {

@@ -46,6 +46,11 @@ from ..main import (
 
 router = APIRouter()
 
+# Cameras and recorders only accept a few sessions at once, while the activity page asks for
+# all cameras together - so channels of the same device are read one after another.
+SD_CARD_DEVICE_LOCKS: dict[str, asyncio.Lock] = {}
+SD_CARD_LIST_TIMEOUT_SECONDS = 60
+
 
 @router.get("/api/cameras/{camera_id}/detections")
 async def camera_detections_api(request: Request, camera_id: int):
@@ -128,16 +133,22 @@ async def sd_card_recordings_api(
     stream_value = "sub" if stream == "sub" else "main"
 
     try:
-        recordings = await camera_module.list_archive_recordings(
-            selected_camera,
-            channel=selected_channel,
-            start=datetime.combine(start_date, time.min),
-            end=datetime.combine(end_date, time.max.replace(microsecond=0)),
-            stream=stream_value,
-        )
+        device = str(selected_camera.get("host") or "").strip().lower() or f"camera:{camera_id}"
+        async with SD_CARD_DEVICE_LOCKS.setdefault(device, asyncio.Lock()):
+            recordings = await asyncio.wait_for(
+                camera_module.list_archive_recordings(
+                    selected_camera,
+                    channel=selected_channel,
+                    start=datetime.combine(start_date, time.min),
+                    end=datetime.combine(end_date, time.max.replace(microsecond=0)),
+                    stream=stream_value,
+                ),
+                SD_CARD_LIST_TIMEOUT_SECONDS,
+            )
     except Exception as exc:
+        reason = str(exc) or ("no answer from the camera" if isinstance(exc, TimeoutError) else type(exc).__name__)
         return JSONResponse(
-            {"error": f"SD-Card-Inhalte konnten nicht gelesen werden: {exc}"},
+            {"error": f"SD card could not be read: {reason}"},
             status_code=status.HTTP_502_BAD_GATEWAY,
         )
     return {

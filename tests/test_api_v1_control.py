@@ -27,6 +27,7 @@ import tempfile
 import time
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -50,6 +51,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.tbc import database, main  # noqa: E402
 from app.tbc.cloud_modules import CloudAccountField, CloudAccountFieldType  # noqa: E402
 from app.tbc.plugin_requirements import PluginRequirementsInstallError  # noqa: E402
+from app.tbc.routers import api_internal  # noqa: E402
 from app.tbc.routers import recordings as recordings_router  # noqa: E402
 
 TOKEN_PATTERN = re.compile(r"tbc_[A-Za-z0-9_-]{20,}")
@@ -125,6 +127,45 @@ def _create_camera() -> int:
 
 def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+class SdCardListingTests(unittest.TestCase):
+    def setUp(self):
+        _reset_database()
+        _login()
+
+    def _module(self, listing):
+        return SimpleNamespace(label="Fake", supports=lambda capability: True, list_archive_recordings=listing)
+
+    def test_channels_of_one_device_are_read_one_after_another(self):
+        ids = [_create_camera(), _create_camera()]
+        running = peak = 0
+
+        async def listing(camera, **kwargs):
+            nonlocal running, peak
+            running += 1
+            peak = max(peak, running)
+            await asyncio.sleep(0.05)
+            running -= 1
+            return []
+
+        with patch.object(api_internal, "get_camera_module", return_value=self._module(listing)):
+            with ThreadPoolExecutor(2) as pool:
+                results = list(pool.map(lambda item: CLIENT.get("/api/sd-card/recordings", params={"camera_id": item}), ids))
+        self.assertEqual([result.status_code for result in results], [200, 200])
+        self.assertEqual(peak, 1)
+
+    def test_a_camera_that_never_answers_is_reported(self):
+        async def listing(camera, **kwargs):
+            await asyncio.sleep(30)
+
+        with (
+            patch.object(api_internal, "get_camera_module", return_value=self._module(listing)),
+            patch.object(api_internal, "SD_CARD_LIST_TIMEOUT_SECONDS", 0.05),
+        ):
+            response = CLIENT.get("/api/sd-card/recordings", params={"camera_id": _create_camera()})
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("no answer from the camera", response.json()["error"])
 
 
 class CameraPollingTests(unittest.TestCase):

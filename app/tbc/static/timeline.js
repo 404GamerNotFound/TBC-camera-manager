@@ -543,16 +543,20 @@
 
   let sdRequested = false;
   let sdMessage = () => "";
-  function showSdStatus(message = sdMessage) {
+  let sdLoading = false;
+  function showSdStatus(message = sdMessage, loading = sdLoading) {
     sdMessage = message;
+    sdLoading = loading;
     const status = $("sd-status");
-    if (status) status.textContent = sdToggle?.checked ? sdMessage() : "";
+    if (!status) return;
+    status.textContent = sdToggle?.checked ? sdMessage() : "";
+    status.classList.toggle("is-loading", Boolean(sdToggle?.checked && sdLoading));
   }
 
   async function loadSdCard() {
     if (sdRequested || !data.sd_card_available || !data.camera_id) return;
     sdRequested = true;
-    showSdStatus(() => t("sd_card.loading_sd_card_content"));
+    showSdStatus(() => t("sd_card.loading_sd_card_content"), true);
     try {
       const params = new URLSearchParams({ camera_id: String(data.camera_id), date_from: data.day, date_to: data.day });
       const response = await fetch(tbcUrl(`/api/sd-card/recordings?${params}`), {
@@ -576,14 +580,14 @@
           })),
         "sdcard"
       );
-      showSdStatus(() => (sdCard.length ? "" : t("sd_card.no_sd_card_recordings_found")));
+      showSdStatus(() => (sdCard.length ? "" : t("sd_card.no_sd_card_recordings_found")), false);
       if (!current && gap.hidden === false) start();
       draw();
     } catch (error) {
       // The timeline still works with local recordings. Switching the SD card off and on
       // again asks the camera once more.
       sdRequested = false;
-      showSdStatus(() => error.message || t("sd_card.load_failed"));
+      showSdStatus(() => error.message || t("sd_card.load_failed"), false);
     }
   }
   sdToggle?.addEventListener("change", () => {
