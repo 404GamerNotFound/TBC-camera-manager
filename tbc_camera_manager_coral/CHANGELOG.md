@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.4 - "New README"
+- Version bump to match the regular Home Assistant app. The 0.13.4 release only updates the README; the
+  application itself is unchanged.
+
 ## 0.13.3 - "Faster SD card view"
 
 - Kept the Coral Home Assistant app in version lockstep with the standard

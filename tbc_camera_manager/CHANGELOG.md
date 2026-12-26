@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.4 - "New README"
+- Rewrote the README for the current feature set, with new screenshots of the redesigned interface in
+  the light and dark theme and on phones. The application itself is unchanged.
+
 ## 0.13.3 - "Faster SD card view"
 - Fixed SD-card recordings staying invisible on the activity page while a single camera was slow or
   unreachable. Each camera's clips now appear as soon as it answers, and the page shows the progress

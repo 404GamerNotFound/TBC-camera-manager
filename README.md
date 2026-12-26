@@ -21,7 +21,7 @@ TBC is a self-hosted, modular camera manager. It brings cameras from different v
 
 The interface is available in 29 languages, with English as the default.
 
-*The screenshots show version 0.13.3 with a computer-generated demo property. They contain no real camera footage.*
+*The screenshots show a computer-generated demo property. They contain no real camera footage.*
 
 ## Contents
 
@@ -95,7 +95,7 @@ docker run -d --name tbc-camera-manager -p 8732:8732 \
   ghcr.io/404gamernotfound/tbc-camera-manager:latest
 ```
 
-Or point `docker-compose.yml` at it directly by replacing its `image:`/`build:` lines with `image: ghcr.io/404gamernotfound/tbc-camera-manager:latest` and removing `build: .`. Tags follow the release: `latest`, `<major>.<minor>`, and the exact `<version>` (e.g. `0.13.3`).
+Or point `docker-compose.yml` at it directly by replacing its `image:`/`build:` lines with `image: ghcr.io/404gamernotfound/tbc-camera-manager:latest` and removing `build: .`. Tags follow the release: `latest`, `<major>.<minor>`, and the exact `<version>` (e.g. `0.13.4`).
 
 The pull-count badge above (via the third-party [ghcr-badge](https://github.com/eliasbenb/ghcr-badge) service) counts image pulls, not unique installs - CI runs, image updates, and re-pulls all add up, and it only covers this plain Docker image, not the separate Home Assistant app images.
 
