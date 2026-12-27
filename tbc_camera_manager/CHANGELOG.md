@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0 - "Home Assistant integration"
+- API: everything the Home Assistant integration needs is now available under `/api/v1`: an overview
+  of all cameras in one request, an event feed that reports detections, recordings, and recognized
+  faces and plates immediately, camera controls and PTZ, manual recording, recording locks, automation
+  rules, audio detection, and streams of single NVR channels and Birdseye. See `docs/api.md`.
+- MQTT: the names of the PTZ buttons are now English.
+
 ## 0.13.4 - "New README"
 - Rewrote the README for the current feature set, with new screenshots of the redesigned interface in
   the light and dark theme and on phones. The application itself is unchanged.

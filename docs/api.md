@@ -53,7 +53,7 @@ individual user accounts (`user_camera_access`). Each token is independent - see
 `GET /api/v1/status` to check whether the token in use has control access
 (`"api_can_control": true/false`).
 
-The three live-stream endpoints additionally accept the key as a `?api_key=` query parameter,
+The live-stream endpoints additionally accept the key as a `?api_key=` query parameter,
 since the HLS segments are fetched directly by a video player/decoder that cannot attach a
 custom header to every request. This is less safe than the header forms (visible in access
 logs, proxies, browser history) - prefer a header wherever the client supports it, and keep
@@ -85,6 +85,21 @@ created with "Allow control" checked; every other endpoint works with any valid 
 | `GET /api/v1/activity` | Event recordings across all cameras for one day. Query parameter: `day` (`YYYY-MM-DD`, defaults to today) |
 | `GET /api/v1/storage` | Configured storage targets without credentials |
 | `GET /api/v1/health` | System utilization, health status, and health events |
+| `GET /api/v1/overview` | Everything an integration polls, in one response: per camera the detections, settings, channels, zones with crossing counts, controls, device values, last recognized face and plate, and recording totals; plus storage usage, Birdseye, and automation rules. Never contacts a camera |
+| `GET /api/v1/events` | Changes since `cursor`, see [Events](#events) |
+| `GET /api/v1/recognition-events` | Recognized faces and license plates, newest first. Query parameters: `camera_id`, `kind` (`face` or `plate`), and `limit` |
+| `GET /api/v1/recognition-events/{id}/snapshot` | Image of the recognized face or plate (binary JPEG) |
+| `POST /api/v1/cameras/{id}/controls/{key}` **(control)** | Operate a control listed in the overview. JSON body: `value` - a boolean for `switch` and `light`, a number for `number`, one of the `options` for `select`, nothing for `button` |
+| `POST /api/v1/cameras/{id}/ptz` **(control)** | Move the camera one step. JSON body: `command` (`Up`, `Down`, `Left`, `Right`, `LeftUp`, `LeftDown`, `RightUp`, `RightDown`, `ZoomInc`, `ZoomDec`, `Stop`), optional `speed` and `channel` |
+| `POST /api/v1/cameras/{id}/record` **(control)** | Record a clip now. JSON body: `duration_seconds` (5-3600, default 30). While one is being recorded, it is extended instead |
+| `POST /api/v1/cameras/{id}/refresh` **(control)** | Check the camera now instead of at the next poll |
+| `POST /api/v1/cameras/{id}/audio-detection` **(control)** | Update audio detection. JSON body: `enabled`, `confidence_threshold` |
+| `POST /api/v1/cameras/{id}/zones/{zone_id}/reset` **(control)** | Reset the counters of a counting line |
+| `POST /api/v1/recordings/{id}/lock` **(control)** | Protect a recording from cleanup, or release it. JSON body: `locked` (default `true`) |
+| `POST /api/v1/automations/{id}` **(control)** | Enable or disable an automation rule. JSON body: `enabled` |
+| `GET /api/v1/channels/{id}/snapshot` | Current preview image of one NVR channel (binary JPEG) |
+| `GET /api/v1/channels/{id}/stream/index.m3u8` | Live HLS playlist of one NVR channel, works like the camera stream |
+| `GET /api/v1/birdseye/stream/index.m3u8` | Live HLS playlist of the Birdseye mosaic. `404` while Birdseye is disabled |
 
 Camera credentials, storage or MQTT credentials, and the API-key hash never appear in a
 response. Any `stream_uri` included in a camera object is returned without credentials using
@@ -92,7 +107,7 @@ response. Any `stream_uri` included in a camera object is returned without crede
 precisely so an external client can still watch the stream without ever seeing those
 credentials, since TBC resolves and holds them server-side.
 
-The three write endpoints apply a **partial update**: any field left out of the JSON body keeps
+The endpoints for recording and detection settings apply a **partial update**: any field left out of the JSON body keeps
 its current value, so `{"enabled": true}` only flips the enabled flag without needing to resend
 every other setting. Every successful write is recorded in the audit log
 (`Admin → Settings → Audit log`), attributed to `api-token:<token name>`.
@@ -110,6 +125,27 @@ supply the key once, on the initial request; it does not need to add it to segme
 itself. This matters because a plain relative segment reference (as ffmpeg's HLS muxer writes
 them) does not inherit the playlist URL's own query string when resolved by a player, so an
 unmodified playlist would leave every segment fetch unauthenticated.
+
+## Events
+
+`GET /api/v1/events` reports changes within a fraction of a second, without polling the state
+over and over:
+
+1. Read `GET /api/v1/overview` and remember its `event_cursor`.
+2. Request `/api/v1/events?cursor=<cursor>&wait=8`. TBC answers as soon as something happens, at
+   the latest after `wait` seconds (maximum 8, default 0).
+3. Handle the `events` and repeat step 2 with the returned `cursor`.
+
+If `reset` is `true`, events may have been missed, for example because TBC was restarted. Read the
+overview again and continue with the returned cursor. Events are kept in memory only (the last 500).
+
+Every event has an `id`, `type`, `camera_id`, and `created_at` (UTC):
+
+| Type | Additional fields |
+|---|---|
+| `detection_started`, `detection_ended` | `detection_key`, `source` |
+| `recording_started`, `recording_finished`, `recording_failed`, `recording_skipped` | `detection_key`, `message` |
+| `face_recognized`, `plate_recognized` | `label`, `known`, `recognition_id`, `recording_id` |
 
 ## Examples
 

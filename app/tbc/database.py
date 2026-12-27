@@ -3012,6 +3012,39 @@ def get_camera_quota_rule(database_path: str, camera_id: int) -> dict[str, Any] 
     return dict(row) if row else None
 
 
+def recording_totals_by_camera(database_path: str, *, since: str) -> dict[int, dict[str, int]]:
+    """Per camera: event clips since `since`, and bytes used by all of its recordings."""
+    with connect(database_path) as db:
+        rows = db.execute(
+            """
+            SELECT camera_id,
+                   SUM(detection_key != 'continuous' AND started_at >= ?) AS clips,
+                   COALESCE(SUM(size_bytes), 0) AS size_bytes
+              FROM recordings
+             WHERE status = 'ready'
+             GROUP BY camera_id
+            """,
+            (since,),
+        ).fetchall()
+    return {
+        int(row["camera_id"]): {"clips": int(row["clips"] or 0), "size_bytes": int(row["size_bytes"])} for row in rows
+    }
+
+
+def recording_bytes_by_storage(database_path: str) -> dict[int, int]:
+    """Bytes of all finished recordings per storage target, locked ones included."""
+    with connect(database_path) as db:
+        rows = db.execute(
+            """
+            SELECT storage_id, COALESCE(SUM(size_bytes), 0) AS total
+              FROM recordings
+             WHERE status = 'ready' AND storage_id IS NOT NULL
+             GROUP BY storage_id
+            """
+        ).fetchall()
+    return {int(row["storage_id"]): int(row["total"]) for row in rows}
+
+
 def camera_recording_usage_bytes(database_path: str, camera_id: int) -> int:
     with connect(database_path) as db:
         row = db.execute(
@@ -4346,6 +4379,19 @@ def _recognition_event_filters(
     return where, params
 
 
+def latest_recognition_events(database_path: str) -> list[dict[str, Any]]:
+    """The most recent face and plate event of every camera."""
+    with connect(database_path) as db:
+        rows = db.execute(
+            """
+            SELECT *
+              FROM recognition_events
+             WHERE id IN (SELECT MAX(id) FROM recognition_events GROUP BY camera_id, kind)
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def list_recognition_events(
     database_path: str,
     *,
@@ -4556,6 +4602,14 @@ def update_automation_rule(
                 message_template,
                 rule_id,
             ),
+        )
+
+
+def set_automation_rule_enabled(database_path: str, rule_id: int, enabled: bool) -> None:
+    with connect(database_path) as db:
+        db.execute(
+            "UPDATE automation_rules SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (1 if enabled else 0, rule_id),
         )
 
 

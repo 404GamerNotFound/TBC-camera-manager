@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.0 - "Home Assistant integration"
+- Kept the Coral Home Assistant app in version lockstep with the standard 0.14.0 release, including
+  the new API for the Home Assistant integration.
+
 ## 0.13.4 - "New README"
 - Version bump to match the regular Home Assistant app. The 0.13.4 release only updates the README; the
   application itself is unchanged.

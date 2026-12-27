@@ -271,8 +271,7 @@ async def api_v1_camera_stream_playlist(request: Request, camera_id: int):
     playlist_text = await asyncio.to_thread(path.read_text, encoding="utf-8")
     rewritten = _rewrite_playlist_with_auth(
         playlist_text,
-        base_url=str(request.base_url).rstrip("/"),
-        camera_id=camera_id,
+        stream_base_url=f"{str(request.base_url).rstrip('/')}/api/v1/cameras/{camera_id}/stream",
         api_key_value=getattr(request.state, "api_key_value", None),
     )
     return Response(

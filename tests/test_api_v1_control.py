@@ -28,6 +28,7 @@ import time
 import unittest
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -2488,6 +2489,157 @@ class BulkClipActionTests(unittest.TestCase):
             CLIENT.post("/logout")
             _login()
 
+
+
+class IntegrationApiTests(unittest.TestCase):
+    """/api/v1/overview, /events and the actions used by the Home Assistant integration."""
+
+    def setUp(self):
+        _reset_database()
+        _login()
+        self.db = main.SETTINGS.database_path
+        self.read = _auth(_create_token("read", can_control=False))
+        self.control = _auth(_create_token("control", can_control=True))
+        self.camera_id = _create_camera()
+        # A token must be enough: no session cookie may help out.
+        CLIENT.cookies.clear()
+        main.CONTROL_STATE_CACHE.clear()
+        self.addCleanup(main.CONTROL_STATE_CACHE.clear)
+
+    def _overview_camera(self):
+        response = CLIENT.get("/api/v1/overview", headers=self.read)
+        self.assertEqual(response.status_code, 200)
+        return response.json()["cameras"][0]
+
+    def test_every_new_route_requires_the_right_token(self):
+        reads = ["overview", "events", "recognition-events", "recognition-events/1/snapshot", "channels/1/snapshot"]
+        reads += [f"{kind}/stream/{name}" for kind in ("channels/1", "birdseye") for name in ("index.m3u8", "a.ts")]
+        for path in reads:
+            self.assertEqual(CLIENT.get(f"/api/v1/{path}").status_code, 401, path)
+        camera = f"cameras/{self.camera_id}"
+        writes = [f"{camera}/{name}" for name in ("controls/siren", "ptz", "record", "refresh", "audio-detection", "zones/1/reset")]
+        for path in [*writes, "recordings/1/lock", "automations/1"]:
+            self.assertEqual(CLIENT.post(f"/api/v1/{path}", json={}).status_code, 401, path)
+            self.assertEqual(CLIENT.post(f"/api/v1/{path}", json={}, headers=self.read).status_code, 403, path)
+
+    def test_overview_combines_the_state_without_leaking_credentials(self):
+        database.upsert_camera_channels(
+            self.db, self.camera_id, [{"channel_index": 0, "name": "Yard", "stream_uri": "rtsp://admin:secret@203.0.113.5/1"}]
+        )
+        zone_id = database.create_camera_detection_zone(
+            self.db, self.camera_id, name="Gate", mode="line", classes=None, points=[(0, 0), (1, 1)]
+        )
+        database.increment_zone_crossing_count(self.db, zone_id, "in")
+        database.create_recognition_event(
+            self.db, recording_id=None, camera_id=self.camera_id, kind="plate", label="B-TC 1", confidence=0.9
+        )
+        main.CONTROL_STATE_CACHE[(self.camera_id, 0)] = {"ptz_supported": True, "siren_supported": True}
+        response = CLIENT.get("/api/v1/overview", headers=self.read)
+        self.assertNotIn("secret", response.text)
+        camera = response.json()["cameras"][0]
+        self.assertEqual(camera["channels"][0]["name"], "Yard")
+        self.assertTrue(camera["channels"][0]["has_stream"])
+        self.assertEqual((camera["zones"][0]["crossing_in"], camera["zones"][0]["crossing_out"]), (1, 0))
+        self.assertEqual(camera["last_recognition"]["plate"]["label"], "B-TC 1")
+        self.assertTrue(camera["ptz"])
+        self.assertIn("siren", [control["key"] for control in camera["controls"]])
+
+        reset = CLIENT.post(f"/api/v1/cameras/{self.camera_id}/zones/{zone_id}/reset", headers=self.control)
+        self.assertEqual(reset.status_code, 200)
+        self.assertEqual(self._overview_camera()["zones"][0]["crossing_in"], 0)
+        self.assertEqual(
+            CLIENT.post(f"/api/v1/cameras/{self.camera_id + 1}/zones/{zone_id}/reset", headers=self.control).status_code,
+            404,
+        )
+
+    def test_overview_counts_todays_clips_and_all_bytes(self):
+        storage_id = int(database.list_storage_targets(self.db)[0]["id"])
+        for key, started_at in (("motion", f"{datetime.now():%Y-%m-%d}T12:00:00"), ("motion", "2020-01-01T00:00:00")):
+            recording_id = database.create_recording(
+                self.db, camera_id=self.camera_id, storage_id=storage_id, detection_key=key,
+                event_label=key, storage_kind="local", started_at=started_at,
+            )  # fmt: skip
+            database.update_recording_finished(self.db, recording_id, status="ready", size_bytes=100)
+        camera = self._overview_camera()
+        self.assertEqual((camera["recordings_today"], camera["recordings_size_bytes"]), (1, 200))
+        overview = CLIENT.get("/api/v1/overview", headers=self.read).json()
+        self.assertEqual(overview["storage_usage_bytes"], {str(storage_id): 200})
+
+    def test_events_deliver_detection_changes(self):
+        cursor = CLIENT.get("/api/v1/overview", headers=self.read).json()["event_cursor"]
+        main.CHANGE_FEED.update_detections(self.camera_id, [{"key": f"test-{self.camera_id}-{cursor}", "active": True}])
+        body = CLIENT.get("/api/v1/events", params={"cursor": cursor, "wait": 5}, headers=self.read).json()
+        self.assertFalse(body["reset"])
+        self.assertEqual([event["type"] for event in body["events"]], ["detection_started"])
+        started = time.monotonic()
+        body = CLIENT.get("/api/v1/events", params={"cursor": body["cursor"], "wait": 0.5}, headers=self.read).json()
+        self.assertEqual(body["events"], [])
+        self.assertGreaterEqual(time.monotonic() - started, 0.4)
+        self.assertTrue(CLIENT.get("/api/v1/events", headers=self.read).json()["reset"])
+
+    def _with_module(self, **overrides):
+        module = SimpleNamespace(
+            label="Fake", supports=lambda capability: True, send_control=AsyncMock(), get_control_state=AsyncMock()
+        )
+        for name, value in overrides.items():
+            setattr(module, name, value)
+        patcher = patch("app.tbc.routers.api_v1_integrations.get_camera_module", return_value=module)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        probe = patch("app.tbc.routers.api_v1_integrations._kick_off_control_probe")
+        probe.start()
+        self.addCleanup(probe.stop)
+        return module
+
+    def test_controls_and_ptz_reach_the_camera_module(self):
+        module = self._with_module()
+        main.CONTROL_STATE_CACHE[(self.camera_id, 0)] = {"volume_supported": True, "volume": 10}
+        url = f"/api/v1/cameras/{self.camera_id}"
+        self.assertEqual(CLIENT.post(f"{url}/controls/volume", json={"value": 20}, headers=self.control).status_code, 200)
+        self.assertEqual(module.send_control.await_args.kwargs, {"action": "volume", "channel": 0, "volume": "20"})
+        self.assertEqual(CLIENT.post(f"{url}/controls/volume", json={"value": 200}, headers=self.control).status_code, 400)
+        self.assertEqual(CLIENT.post(f"{url}/controls/siren", json={}, headers=self.control).status_code, 404)
+        body = {"command": "Left", "speed": 20, "channel": 2}
+        self.assertEqual(CLIENT.post(f"{url}/ptz", json=body, headers=self.control).status_code, 200)
+        self.assertEqual(
+            module.send_control.await_args.kwargs, {"action": "ptz", "channel": 2, "command": "Left", "speed": 20}
+        )
+        self.assertEqual(CLIENT.post(f"{url}/ptz", json={"command": "x"}, headers=self.control).status_code, 400)
+        module.send_control.side_effect = RuntimeError("offline")
+        self.assertEqual(CLIENT.post(f"{url}/ptz", json=body, headers=self.control).status_code, 502)
+
+    def test_settings_and_automations_can_be_changed(self):
+        url = f"/api/v1/cameras/{self.camera_id}/audio-detection"
+        CLIENT.post(url, json={"enabled": True}, headers=self.control)
+        response = CLIENT.post(url, json={"confidence_threshold": 0.8}, headers=self.control)
+        self.assertEqual(response.json(), {"enabled": True, "confidence_threshold": 0.8})
+        self.assertEqual(self._overview_camera()["audio_detection_settings"]["confidence_threshold"], 0.8)
+        self.assertEqual(CLIENT.post("/api/v1/automations/9", json={"enabled": True}, headers=self.control).status_code, 404)
+        self.assertEqual(CLIENT.post("/api/v1/recordings/9/lock", json={}, headers=self.control).status_code, 404)
+
+    def test_manual_recording_needs_a_stream_and_extends_a_running_one(self):
+        url = f"/api/v1/cameras/{self.camera_id}/record"
+        self.assertEqual(CLIENT.post(url, json={}, headers=self.control).status_code, 409)
+        camera = {**database.get_camera(self.db, self.camera_id), "stream_uri": "rtsp://203.0.113.5/1"}
+        with (
+            patch("app.tbc.routers.api_v1_integrations.database.get_camera", return_value=camera),
+            patch.object(main.RECORDING_MANAGER, "_run_job", new=AsyncMock()) as run_job,
+        ):
+            first = CLIENT.post(url, json={"duration_seconds": 20}, headers=self.control).json()
+            active = main.RECORDING_MANAGER._active[(self.camera_id, "manual")]
+            before = active.active_until
+            second = CLIENT.post(url, json={"duration_seconds": 60}, headers=self.control).json()
+        main.RECORDING_MANAGER._active.clear()
+        self.assertEqual(first, second)
+        self.assertGreater(active.active_until, before)
+        self.assertEqual(run_job.await_count, 1)
+        recording = database.get_recording(self.db, first["recording_id"])
+        self.assertEqual((recording["detection_key"], recording["event_label"]), ("manual", "Manual recording"))
+        self.assertEqual(CLIENT.post(url, json={"duration_seconds": "x"}, headers=self.control).status_code, 400)
+
+    def test_birdseye_and_channel_streams_report_when_unavailable(self):
+        for path in ("birdseye/stream/index.m3u8", "channels/99/stream/index.m3u8", "channels/99/snapshot"):
+            self.assertEqual(CLIENT.get(f"/api/v1/{path}", headers=self.read).status_code, 404, path)
 
 if __name__ == "__main__":
     unittest.main()

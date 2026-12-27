@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from .. import automation, database
+from ..change_feed import CHANGE_FEED
 from ..notifications import notify_event
 from .model_provisioning import download_model_if_missing
 
@@ -282,7 +283,7 @@ def _process_face(
     snapshot_path = _resolve_snapshot_path(
         image, camera_id, "face", existing_snapshot_path=existing_snapshot_path, snapshot_dir=snapshot_dir
     )
-    database.create_recognition_event(
+    recognition_id = database.create_recognition_event(
         database_path,
         recording_id=recording_id,
         camera_id=camera_id,
@@ -291,6 +292,14 @@ def _process_face(
         label=label,
         confidence=match[2] if match else face["score"],
         snapshot_path=snapshot_path,
+    )
+    CHANGE_FEED.publish(
+        "face_recognized",
+        camera_id,
+        label=label,
+        known=match is not None,
+        recognition_id=recognition_id,
+        recording_id=recording_id,
     )
     recording = database.get_recording(database_path, recording_id) if recording_id else None
     notify_event(
@@ -344,7 +353,7 @@ def _process_plate(
     snapshot_path = _resolve_snapshot_path(
         image, camera_id, "plate", existing_snapshot_path=existing_snapshot_path, snapshot_dir=snapshot_dir
     )
-    database.create_recognition_event(
+    recognition_id = database.create_recognition_event(
         database_path,
         recording_id=recording_id,
         camera_id=camera_id,
@@ -353,6 +362,14 @@ def _process_plate(
         label=label,
         confidence=plate["confidence"],
         snapshot_path=snapshot_path,
+    )
+    CHANGE_FEED.publish(
+        "plate_recognized",
+        camera_id,
+        label=label,
+        known=match is not None,
+        recognition_id=recognition_id,
+        recording_id=recording_id,
     )
     recording = database.get_recording(database_path, recording_id) if recording_id else None
     notify_event(

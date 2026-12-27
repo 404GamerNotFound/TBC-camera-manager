@@ -95,7 +95,7 @@ docker run -d --name tbc-camera-manager -p 8732:8732 \
   ghcr.io/404gamernotfound/tbc-camera-manager:latest
 ```
 
-Or point `docker-compose.yml` at it directly by replacing its `image:`/`build:` lines with `image: ghcr.io/404gamernotfound/tbc-camera-manager:latest` and removing `build: .`. Tags follow the release: `latest`, `<major>.<minor>`, and the exact `<version>` (e.g. `0.13.4`).
+Or point `docker-compose.yml` at it directly by replacing its `image:`/`build:` lines with `image: ghcr.io/404gamernotfound/tbc-camera-manager:latest` and removing `build: .`. Tags follow the release: `latest`, `<major>.<minor>`, and the exact `<version>` (e.g. `0.14.0`).
 
 The pull-count badge above (via the third-party [ghcr-badge](https://github.com/eliasbenb/ghcr-badge) service) counts image pulls, not unique installs - CI runs, image updates, and re-pulls all add up, and it only covers this plain Docker image, not the separate Home Assistant app images.
 
@@ -340,7 +340,7 @@ TBC publishes camera and detection states under the configured MQTT topic prefix
 
 The REST API and MCP interface are configured under `Admin → API access`. See [docs/api.md](docs/api.md) and [docs/mcp.md](docs/mcp.md). A token created there with **Allow control** checked can also change camera/detection settings and start a live stream through the API - the basis for the integration below.
 
-For a richer Home Assistant experience - camera entities with live streaming, last-motion sensors, storage/health sensors, and switches to view and adjust camera settings from HA - install the official **[TBC Home Assistant integration](https://github.com/404GamerNotFound/TBC-ha_integration)** (a HACS-installable custom component, complementary to the MQTT discovery feature above).
+For a richer Home Assistant experience - cameras with live streaming, instant detection sensors and events, camera controls and PTZ, recordings in the media browser, recognized faces and license plates, and TBC's settings - install the official **[TBC Home Assistant integration](https://github.com/404GamerNotFound/TBC-ha_integration)** (installable through HACS). It covers what the MQTT discovery above offers too, so you only need one of the two.
 
 ### HomeKit
 

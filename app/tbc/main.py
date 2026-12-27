@@ -38,6 +38,7 @@ from .camera_modules.packages import (
 )
 from .camera_modules.detections import DetectionDefinition
 from .camera_modules.registry import UnknownCameraModuleError
+from .change_feed import CHANGE_FEED
 from .channels import apply_channel_enabled_filter
 from .cloud_modules import (
     CloudConnectionError,
@@ -312,6 +313,11 @@ GO2RTC_MANAGER = Go2rtcManager(str(Path(SETTINGS.live_path) / "go2rtc"))
 HOMEKIT_MANAGER = HomeKitManager(SETTINGS.homekit_path, SETTINGS.homekit_port)
 SNAPSHOT_MANAGER = DashboardSnapshotManager(
     SETTINGS.dashboard_snapshots_path,
+    interval_seconds=SETTINGS.dashboard_snapshot_interval_seconds,
+)
+# Previews of single NVR channels for API clients; the dashboard only shows the device.
+CHANNEL_SNAPSHOT_MANAGER = DashboardSnapshotManager(
+    str(Path(SETTINGS.dashboard_snapshots_path) / "channels"),
     interval_seconds=SETTINGS.dashboard_snapshot_interval_seconds,
 )
 SNAPSHOT_SEMAPHORE = asyncio.Semaphore(2)
@@ -943,6 +949,7 @@ def _process_detection_states(camera_id: int, detections: list[dict[str, Any]], 
     channels = database.list_camera_channels(SETTINGS.database_path, camera_id)
     detections = apply_channel_enabled_filter(detections, channels)
     database.replace_detections(SETTINGS.database_path, camera_id, detections)
+    CHANGE_FEED.update_detections(camera_id, detections)
     camera = database.get_camera(SETTINGS.database_path, camera_id)
     if camera is None:
         return
@@ -1453,7 +1460,7 @@ async def _resolve_api_stream_uri(camera_id: int) -> tuple[dict[str, Any] | None
     return camera, uri
 
 
-def _rewrite_playlist_with_auth(playlist_text: str, *, base_url: str, camera_id: int, api_key_value: str | None) -> str:
+def _rewrite_playlist_with_auth(playlist_text: str, *, stream_base_url: str, api_key_value: str | None) -> str:
     # ffmpeg's HLS muxer writes bare segment filenames (e.g. "segment000.ts"),
     # relative to the playlist's own URL. A player resolving that relative
     # reference does NOT carry the playlist URL's own query string forward
@@ -1469,7 +1476,7 @@ def _rewrite_playlist_with_auth(playlist_text: str, *, base_url: str, camera_id:
         stripped = line.strip()
         if stripped and not stripped.startswith("#"):
             rewritten_lines.append(
-                f"{base_url}/api/v1/cameras/{camera_id}/stream/{stripped}?api_key={api_key_value}"
+                f"{stream_base_url}/{stripped}?api_key={api_key_value}"
             )
         else:
             rewritten_lines.append(line)
@@ -2574,6 +2581,7 @@ def _notify_health_events(events: list[dict[str, Any]]) -> None:
 from .routers import (  # noqa: E402 - deliberately last, see comment above
     api_internal,
     api_v1,
+    api_v1_integrations,
     auth,
     automation as automation_router,
     birdseye,
@@ -2597,6 +2605,7 @@ from .routers import (  # noqa: E402 - deliberately last, see comment above
 
 app.include_router(api_internal.router)
 app.include_router(api_v1.router)
+app.include_router(api_v1_integrations.router)
 app.include_router(auth.router)
 app.include_router(automation_router.router)
 app.include_router(birdseye.router)

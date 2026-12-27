@@ -63,7 +63,7 @@ CONTROL_ENTITIES: tuple[dict[str, Any], ...] = (
     {
         "key": "ptz_up",
         "component": "button",
-        "label": "Schwenken hoch",
+        "label": "Pan up",
         "state_field": None,
         "supported_field": "ptz_supported",
         "command": True,
@@ -72,7 +72,7 @@ CONTROL_ENTITIES: tuple[dict[str, Any], ...] = (
     {
         "key": "ptz_down",
         "component": "button",
-        "label": "Schwenken runter",
+        "label": "Pan down",
         "state_field": None,
         "supported_field": "ptz_supported",
         "command": True,
@@ -81,7 +81,7 @@ CONTROL_ENTITIES: tuple[dict[str, Any], ...] = (
     {
         "key": "ptz_left",
         "component": "button",
-        "label": "Schwenken links",
+        "label": "Pan left",
         "state_field": None,
         "supported_field": "ptz_supported",
         "command": True,
@@ -90,7 +90,7 @@ CONTROL_ENTITIES: tuple[dict[str, Any], ...] = (
     {
         "key": "ptz_right",
         "component": "button",
-        "label": "Schwenken rechts",
+        "label": "Pan right",
         "state_field": None,
         "supported_field": "ptz_supported",
         "command": True,
