@@ -29,6 +29,7 @@ EXPECTED_DOCUMENTS = {
     "release-notes-v0.13.3.md",
     "release-notes-v0.13.4.md",
     "release-notes-v0.14.0.md",
+    "release-notes-v0.14.1.md",
     "user-guide.md",
 }
 

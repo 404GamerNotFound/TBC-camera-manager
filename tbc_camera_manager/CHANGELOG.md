@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.1 - "Dependency updates"
+- Updated Python dependencies for the standard and optional GPU builds, including FastAPI,
+  Starlette, cryptography, aiohttp, boto3, HAP-python, ONNX Runtime, packaging and tokenizers.
+- Updated the optional NVIDIA CUDA base image; hardware verification remains recommended.
+
 ## 0.14.0 - "Home Assistant integration"
 - API: everything the Home Assistant integration needs is now available under `/api/v1`: an overview
   of all cameras in one request, an event feed that reports detections, recordings, and recognized

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1 - "Dependency updates"
+- Kept the Coral Home Assistant app in version lockstep with the standard 0.14.1 release,
+  including the shared Python dependency updates.
+
 ## 0.14.0 - "Home Assistant integration"
 - Kept the Coral Home Assistant app in version lockstep with the standard 0.14.0 release, including
   the new API for the Home Assistant integration.
