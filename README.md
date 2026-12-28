@@ -95,7 +95,7 @@ docker run -d --name tbc-camera-manager -p 8732:8732 \
   ghcr.io/404gamernotfound/tbc-camera-manager:latest
 ```
 
-Or point `docker-compose.yml` at it directly by replacing its `image:`/`build:` lines with `image: ghcr.io/404gamernotfound/tbc-camera-manager:latest` and removing `build: .`. Tags follow the release: `latest`, `<major>.<minor>`, and the exact `<version>` (e.g. `0.14.0`).
+Or point `docker-compose.yml` at it directly by replacing its `image:`/`build:` lines with `image: ghcr.io/404gamernotfound/tbc-camera-manager:latest` and removing `build: .`. Tags follow the release: `latest`, `<major>.<minor>`, and the exact `<version>` (e.g. `0.14.1`).
 
 The pull-count badge above (via the third-party [ghcr-badge](https://github.com/eliasbenb/ghcr-badge) service) counts image pulls, not unique installs - CI runs, image updates, and re-pulls all add up, and it only covers this plain Docker image, not the separate Home Assistant app images.
 
