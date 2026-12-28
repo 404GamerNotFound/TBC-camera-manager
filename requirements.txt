@@ -17,7 +17,7 @@ paho-mqtt==2.2.0
 # unconditionally calls the `base36` module, only imported if both `base36`
 # and `pyqrcode` are importable) - the actual QR *rendering* still goes
 # through the existing segno dependency below, not pyqrcode.
-HAP-python[QRCode]==5.0.0
+HAP-python[QRCode]==6.0.1
 packaging>=26.2
 # Capped below 2.3: numpy dropped the manylinux2014 (x86-64-v1 baseline) wheel
 # there in favor of manylinux_2_28 only, which requires x86-64-v2 (SSE4.2/POPCNT)
