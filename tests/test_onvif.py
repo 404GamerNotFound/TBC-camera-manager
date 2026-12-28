@@ -111,6 +111,26 @@ class OnvifTests(unittest.TestCase):
         self.assertEqual(result.stream_uris, ["rtsp://cam/main"])
         self.assertEqual(len(result.stream_profiles), 1)
         self.assertEqual(result.stream_profiles[0].uri, "rtsp://cam/main")
+        self.assertEqual(result.stream_profiles[0].substream_uri, "rtsp://cam/sub")
+
+    def test_substream_is_the_sharpest_small_profile_of_the_same_lens(self):
+        def profile(uri, width, height, encoding="H264", lens="a"):
+            return onvif.OnvifStreamProfile(
+                uri=uri, source_token=lens, width=width, height=height, encoding=encoding
+            )
+
+        best = onvif._best_profile_per_lens(
+            [
+                profile("main", 3840, 2160),
+                profile("large", 2560, 1440),
+                profile("jpeg", 1280, 720, "JPEG"),
+                profile("medium", 896, 512),
+                profile("small", 320, 240),
+                profile("other-main", 1280, 720, lens="b"),
+                profile("other-similar", 1024, 720, lens="b"),
+            ]
+        )
+        self.assertEqual([(item.uri, item.substream_uri) for item in best], [("main", "medium"), ("other-main", None)])
 
     def test_two_lens_camera_keeps_the_best_stream_of_each_lens(self):
         lens1_sub = _fake_profile("l1-sub", source_token="lens-1", width=640, height=360, fps=15)
@@ -133,6 +153,9 @@ class OnvifTests(unittest.TestCase):
         self.assertEqual(result.stream_uris, ["rtsp://cam/l1-main", "rtsp://cam/l2-main"])
         self.assertEqual(len(result.stream_profiles), 2)
         self.assertEqual({p.source_token for p in result.stream_profiles}, {"lens-1", "lens-2"})
+        self.assertEqual(
+            [p.substream_uri for p in result.stream_profiles], ["rtsp://cam/l1-sub", "rtsp://cam/l2-sub"]
+        )
 
     def test_profile_missing_encoder_and_source_metadata_does_not_crash(self):
         bare = _fake_profile("bare")

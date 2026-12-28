@@ -21,6 +21,7 @@ from fastapi import APIRouter
 from ..main import (
     GO2RTC_MANAGER,
     LIVE_MANAGER,
+    SUBSTREAM_SUFFIX,
     LOGGER,
     SETTINGS,
     _camera_supports,
@@ -28,6 +29,8 @@ from ..main import (
     _live_item_for_key,
     _live_item_payload,
     _live_items_for_user,
+    _live_stream_uri,
+    _live_tile_key,
     _pop_flash,
     _redirect,
     _refresh_camera,
@@ -36,6 +39,7 @@ from ..main import (
     _require_live_key_access,
     _require_login,
     _set_flash,
+    _start_live_item,
     _start_live_items_limited,
     templates,
 )
@@ -55,14 +59,9 @@ async def live_view(request: Request):
     # Ingress token transition even though the page request itself reached
     # TBC successfully. The old browser-side start-all endpoint had exactly
     # that failure mode. Starting is idempotent for an already-running item.
-    await _start_live_items_limited(live_items)
-    await asyncio.gather(
-        *(
-            asyncio.to_thread(LIVE_MANAGER.wait_until_ready, str(item["key"]), 5)
-            for item in live_items
-            if item.get("stream_uri")
-        )
-    )
+    # The page does not wait for the first pictures: tiles show the camera's last
+    # preview image until live.js sees their stream running.
+    await _start_live_items_limited([(item, _live_tile_key(item)) for item in live_items])
     return templates.TemplateResponse(
         request,
         "live.html",
@@ -173,6 +172,7 @@ async def stop_live(request: Request, live_key: str):
     if guard:
         return guard
     LIVE_MANAGER.stop(live_key)
+    LIVE_MANAGER.stop(live_key + SUBSTREAM_SUFFIX)
     return _redirect("/live")
 
 @router.get("/live/{live_key}/index.m3u8")
@@ -180,6 +180,14 @@ async def live_playlist(request: Request, live_key: str):
     guard = _require_live_key_access(request, live_key)
     if guard:
         return guard
+    LIVE_MANAGER.touch(live_key)
+    if LIVE_MANAGER.claim_resume(live_key):
+        # Stopped because nobody was watching: a player that comes back, or an
+        # external one opening a saved address, gets a fresh stream.
+        item = _live_item_for_key(_current_user(request), live_key)
+        if item:
+            await asyncio.to_thread(_start_live_item, item, live_key)
+            await asyncio.to_thread(LIVE_MANAGER.wait_until_ready, live_key, 8)
     path = LIVE_MANAGER.playlist_path(live_key)
     if not path.exists():
         return JSONResponse({"error": "not ready"}, status_code=status.HTTP_404_NOT_FOUND)
@@ -192,6 +200,7 @@ async def live_segment(request: Request, live_key: str, segment: str):
         return guard
     if not segment.endswith(".ts") or segment.startswith("."):
         return JSONResponse({"error": "invalid segment"}, status_code=status.HTTP_404_NOT_FOUND)
+    LIVE_MANAGER.touch(live_key)
     path = LIVE_MANAGER.segment_path(live_key, segment)
     if not path.exists():
         return JSONResponse({"error": "not found"}, status_code=status.HTTP_404_NOT_FOUND)
@@ -212,7 +221,7 @@ async def live_webrtc_offer(request: Request, live_key: str):
         return JSONResponse({"error": "WebRTC is not enabled"}, status_code=status.HTTP_404_NOT_FOUND)
     user = _current_user(request)
     item = _live_item_for_key(user, live_key)
-    stream_uri = item.get("stream_uri") if item else None
+    stream_uri = _live_stream_uri(item, live_key) if item else None
     if not stream_uri:
         return JSONResponse({"error": "no stream known"}, status_code=status.HTTP_404_NOT_FOUND)
     offer_sdp = (await request.body()).decode("utf-8")

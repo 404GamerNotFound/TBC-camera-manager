@@ -12,7 +12,7 @@
 {% macro icon_cross() %}<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>{% endmacro %}
 {% macro icon_rec() %}<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg>{% endmacro %}
 
-<section class="page-heading">
+<section class="page-heading page-heading-inline">
   <div>
     <p class="eyebrow" data-i18n="dashboard.camera_manager">Camera Manager</p>
     <h1 data-i18n="nav.cameras">Cameras</h1>
@@ -33,27 +33,36 @@
 {% set error_count = cameras | selectattr('last_probe_status', 'equalto', 'error') | list | length %}
 {% set recording_count = cameras | selectattr('recording_enabled') | list | length %}
 <div class="fleet-summary">
-  <div class="fleet-stat is-ok">
+  <button class="fleet-stat is-ok" type="button" data-fleet-filter="ok" aria-pressed="false">
     <span class="n">{{ ok_count }}</span>
     <span class="l" data-i18n="dashboard.fleet_online">Online</span>
-  </div>
-  <div class="fleet-stat is-warn">
+  </button>
+  <button class="fleet-stat is-warn" type="button" data-fleet-filter="warn" aria-pressed="false">
     <span class="n">{{ warn_count }}</span>
     <span class="l" data-i18n="dashboard.fleet_warnings">Warnings</span>
-  </div>
-  <div class="fleet-stat is-danger">
+  </button>
+  <button class="fleet-stat is-danger" type="button" data-fleet-filter="error" aria-pressed="false">
     <span class="n">{{ error_count }}</span>
     <span class="l" data-i18n="dashboard.fleet_offline">Offline</span>
-  </div>
-  <div class="fleet-stat">
+  </button>
+  <button class="fleet-stat" type="button" data-fleet-filter="recording" aria-pressed="false">
     <span class="n">{{ recording_count }}</span>
     <span class="l" data-i18n="dashboard.fleet_recording">Recording</span>
-  </div>
+  </button>
 </div>
+
+{% if cameras | length > 4 %}
+<label class="camera-search">
+  <span class="visually-hidden" data-i18n="dashboard.search_cameras">Search cameras…</span>
+  <input type="search" placeholder="Search cameras…" data-i18n-placeholder="dashboard.search_cameras" autocomplete="off" data-camera-search>
+</label>
+{% endif %}
 
 <section class="camera-grid" aria-label="Camera list" data-i18n-aria-label="dashboard.camera_list">
   {% for camera in cameras %}
-  <article class="camera-card cam-card" style="animation-delay: {{ (loop.index0 * 0.04) | round(3) }}s">
+  {% set status_key = {'ok': 'ok', 'active': 'active', 'warn': 'warning', 'warning': 'warning', 'error': 'error'}.get(camera.last_probe_status or '', '' if camera.last_probe_status else 'new') %}
+  {% set fleet = {'ok': 'ok', 'active': 'ok', 'warning': 'warn', 'error': 'error'}.get(status_key, '') %}
+  <article class="camera-card cam-card" data-camera-card data-fleet="{{ fleet }}" data-recording="{{ '1' if camera.recording_enabled else '0' }}" data-search="{{ camera.name }} {{ camera.host }} {{ camera.model or '' }}" style="animation-delay: {{ (loop.index0 * 0.04) | round(3) }}s">
     <div class="cam-media">
       <div class="cam-media-frame">
         {% if camera.stream_uri %}
@@ -71,9 +80,11 @@
         {% else %}
         <div class="cam-media-empty" data-i18n="dashboard.no_stream_available_preview_image">No stream is available for a preview image yet</div>
         {% endif %}
+        {# Pointer shortcut only - the caption's heading link is the accessible one. #}
+        <a class="cam-media-link" href="{{ ingress_prefix }}/cameras/{{ camera.id }}" tabindex="-1" aria-hidden="true"></a>
       </div>
       <div class="cam-badges-top">
-        <span class="status-pill status-{{ camera.last_probe_status or 'unknown' }}">{{ camera.last_probe_status or 'new' }}</span>
+        <span class="status-pill status-{{ camera.last_probe_status or 'unknown' }}"{% if status_key %} data-i18n="status.{{ status_key }}"{% endif %}>{{ camera.last_probe_status or 'new' }}</span>
         <div class="cam-glyphs">
           {% if camera.last_probe_message %}
           {% for message in camera.last_probe_message.split(' | ') %}
@@ -136,6 +147,9 @@
   </article>
   {% endfor %}
 </section>
+<section class="empty-state" data-camera-filter-empty hidden>
+  <h2 data-i18n="activity.no_camera_available">No camera available</h2>
+</section>
 {% else %}
 <section class="empty-state">
   <h2 data-i18n="dashboard.no_camera_yet">No camera yet</h2>
@@ -148,6 +162,7 @@
 <script src="{{ ingress_prefix }}/static/dashboard-refresh.js?v={{ asset_version }}" defer data-dashboard-refresh-seconds="{{ ui_preferences.dashboard_refresh_seconds }}"></script>
 {% endif %}
 {% if cameras %}
+<script src="{{ ingress_prefix }}/static/camera-filter.js?v={{ asset_version }}" defer></script>
 <script src="{{ ingress_prefix }}/static/camera-snapshot-refresh.js?v={{ asset_version }}" defer></script>
 {% endif %}
 {% endblock %}

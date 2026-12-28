@@ -1,0 +1,4 @@
+# setuptools path traversal in setuptools.package_index. pip lists setuptools 70.3.0 as
+# bundled, but only ships its pkg_resources module, not the affected one. The app itself
+# does not install setuptools.
+CVE-2025-47273

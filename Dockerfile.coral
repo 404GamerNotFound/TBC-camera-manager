@@ -33,7 +33,9 @@
 # failing loudly. Caught by actually building and running this image, which
 # this Dockerfile had never been before.
 #
-# libedgetpu (the native runtime) comes from Google's apt repo. This has been
+# libedgetpu (the native runtime) comes from Google's own release archive on
+# GitHub, pinned by checksum. Google's apt repo (packages.cloud.google.com,
+# coral-edgetpu-stable) no longer exists. This has been
 # built and its Python-level pieces (ai-edge-litert import, delegate loading
 # with no device present) run in TBC's own development environment, but there
 # is no real Edge TPU device there - the actual accelerated inference path is
@@ -61,14 +63,19 @@ WORKDIR /app
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ffmpeg gcc libxml2-dev libxslt1-dev curl gnupg \
-    && curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg \
-        | gpg --dearmor -o /usr/share/keyrings/coral-edgetpu.gpg \
-    && echo "deb [signed-by=/usr/share/keyrings/coral-edgetpu.gpg] https://packages.cloud.google.com/apt coral-edgetpu-stable main" \
-        > /etc/apt/sources.list.d/coral-edgetpu.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends libedgetpu1-std \
+        ffmpeg gcc libxml2-dev libxslt1-dev curl unzip libusb-1.0-0 \
     && rm -rf /var/lib/apt/lists/*
+
+# "throttled" is the build Google's libedgetpu1-std package contained ("direct" was
+# libedgetpu1-max, which runs the USB Accelerator hot). amd64 only, like go2rtc below.
+RUN curl -fsSL -o /tmp/edgetpu.zip \
+        "https://github.com/google-coral/libedgetpu/releases/download/release-grouper/edgetpu_runtime_20221024.zip" \
+    && echo "7f17d85e6f21ec861af3f9168043a7ec351b80e08c9f168013ab68e99410aee2  /tmp/edgetpu.zip" | sha256sum -c - \
+    && unzip -p /tmp/edgetpu.zip edgetpu_runtime/libedgetpu/throttled/k8/libedgetpu.so.1.0 \
+        > /usr/local/lib/libedgetpu.so.1.0 \
+    && ln -s libedgetpu.so.1.0 /usr/local/lib/libedgetpu.so.1 \
+    && ldconfig \
+    && rm /tmp/edgetpu.zip
 
 # go2rtc powers the optional WebRTC live-view mode - see app/tbc/go2rtc.py.
 # This image is amd64-only in practice (Coral USB/PCIe accelerators target x86
@@ -81,7 +88,8 @@ RUN curl -fsSL -o /usr/local/bin/go2rtc \
     && chmod +x /usr/local/bin/go2rtc
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt \
+RUN pip install --no-cache-dir --upgrade "pip>=26.3.1" \
+    && pip install --no-cache-dir -r requirements.txt \
     && pip install --no-cache-dir ai-edge-litert
 
 COPY app ./app

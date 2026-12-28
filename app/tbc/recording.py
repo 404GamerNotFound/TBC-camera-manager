@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from . import automation, database, mqtt, webdav_client
+from .change_feed import CHANGE_FEED
 from .config import load_settings
 from .notifications import notify_event
 
@@ -21,6 +23,10 @@ LOGGER = logging.getLogger(__name__)
 PREBUFFER_ROOT = Path("/tmp/tbc-prebuffer")
 CONTINUOUS_ROOT = Path("/tmp/tbc-continuous")
 _SEGMENT_NAME_RE = re.compile(r"_(\d{8}T\d{6})\.mp4$")
+
+
+MANUAL_DETECTION_KEY = "manual"
+MANUAL_EVENT_LABEL = "Manual recording"
 
 
 @dataclass(frozen=True)
@@ -53,6 +59,7 @@ class RecordingManager:
         self._active: dict[tuple[int, str], ActiveRecording] = {}
         self._last_started: dict[tuple[int, str], datetime] = {}
         self._prebuffers: dict[int, subprocess.Popen] = {}
+        self._manual_recording_ids: dict[int, int] = {}
 
     def maybe_start_event_recordings(
         self,
@@ -164,6 +171,69 @@ class RecordingManager:
             asyncio.create_task(self._run_job(job, active))
             started_any = True
         return started_any
+
+    def start_manual_recording(self, camera: dict[str, Any], duration_seconds: int) -> int:
+        """Record a clip on request, independent of triggers, cooldown, and whether event
+        recording is enabled. A request while one is running extends it instead.
+
+        Returns the recording ID; raises RuntimeError if the camera cannot be recorded.
+        """
+        if not camera.get("stream_uri"):
+            raise RuntimeError("No stream is known for this camera")
+        camera_id = int(camera["id"])
+        now = datetime.utcnow()
+        until = now + timedelta(seconds=max(5, min(3600, int(duration_seconds))))
+        active_key = (camera_id, MANUAL_DETECTION_KEY)
+        running = self._active.get(active_key)
+        if running is not None:
+            if running.active_until <= now:
+                raise RuntimeError("The previous manual recording is still being saved")
+            running.active_until = max(running.active_until, until)
+            return self._manual_recording_ids[camera_id]
+        storage_id = camera.get("recording_storage_id")
+        storage_target = (
+            database.get_storage_target(self.database_path, int(storage_id))
+            if storage_id
+            else _first_storage_target(self.database_path)
+        )
+        if storage_target is None:
+            raise RuntimeError("No storage destination is configured")
+        # No pre-roll: the buffer only runs while event recording is enabled.
+        active = ActiveRecording(started_at=now, min_until=now, active_until=until)
+        recording_id = database.create_recording(
+            self.database_path,
+            camera_id=camera_id,
+            storage_id=int(storage_target["id"]),
+            detection_key=MANUAL_DETECTION_KEY,
+            event_label=MANUAL_EVENT_LABEL,
+            storage_kind=str(storage_target["kind"]),
+            started_at=now.isoformat(timespec="seconds"),
+        )
+        job = RecordingJob(
+            recording_id=recording_id,
+            camera_id=camera_id,
+            camera_name=str(camera["name"]),
+            stream_uri=str(camera["stream_uri"]),
+            detection_key=MANUAL_DETECTION_KEY,
+            event_label=MANUAL_EVENT_LABEL,
+            duration_seconds=int((until - now).total_seconds()),
+            pre_seconds=0,
+            post_seconds=0,
+            snapshot_enabled=True,
+            storage_target=storage_target,
+        )
+        self._active[active_key] = active
+        self._manual_recording_ids[camera_id] = recording_id
+        database.mark_recording_started(self.database_path, camera_id)
+        _record_and_publish_event(
+            self.database_path, camera_id, "recording_started", MANUAL_DETECTION_KEY, MANUAL_EVENT_LABEL
+        )
+        asyncio.create_task(self._run_job(job, active))
+        return recording_id
+
+    def recording_camera_ids(self) -> set[int]:
+        """Cameras with an event or manual clip being recorded right now."""
+        return {camera_id for camera_id, _detection_key in list(self._active)}
 
     async def _run_job(self, job: RecordingJob, active: ActiveRecording) -> None:
         try:
@@ -850,6 +920,21 @@ def webdav_download(recording: dict[str, Any], *, snapshot: bool = False):
     return webdav_client.download_stream(recording, key)
 
 
+def s3_download(recording: dict[str, Any], *, chunk_size: int = 1024 * 1024):
+    """S3 counterpart of webdav_download(), for when the server itself has to read the
+    clip (ZIP download) instead of redirecting the browser to a presigned URL."""
+    key = recording.get("remote_key")
+    bucket = recording.get("s3_bucket")
+    if not key or not bucket or recording.get("target_kind") != "s3":
+        return None
+    response = _s3_client(recording).get_object(Bucket=bucket, Key=key)
+    return (
+        response["Body"].iter_chunks(chunk_size),
+        response.get("ContentLength"),
+        response.get("ContentType") or "application/octet-stream",
+    )
+
+
 def _upload_to_s3(local_file: Path, target: dict[str, Any]) -> str:
     bucket = target.get("s3_bucket")
     if not bucket:
@@ -877,18 +962,24 @@ def _delete_webdav_object(remote_key: str, target: dict[str, Any]) -> None:
     webdav_client.delete(target, remote_key)
 
 
+_S3_CLIENT_LOCK = threading.Lock()
+
+
 def _s3_client(target: dict[str, Any]):
     try:
         import boto3
     except ImportError as exc:
         raise RuntimeError("boto3 is not installed for S3 storage destinations") from exc
-    return boto3.client(
-        "s3",
-        endpoint_url=target.get("s3_endpoint_url") or None,
-        region_name=target.get("s3_region") or None,
-        aws_access_key_id=target.get("s3_access_key_id") or None,
-        aws_secret_access_key=target.get("s3_secret_access_key") or None,
-    )
+    # Clients are safe to use across threads, but creating them through boto3's shared
+    # default session is not - and a page of S3 thumbnails creates many at once.
+    with _S3_CLIENT_LOCK:
+        return boto3.client(
+            "s3",
+            endpoint_url=target.get("s3_endpoint_url") or None,
+            region_name=target.get("s3_region") or None,
+            aws_access_key_id=target.get("s3_access_key_id") or None,
+            aws_secret_access_key=target.get("s3_secret_access_key") or None,
+        )
 
 
 def _active_events(detections: list[dict[str, Any]], trigger_keys: list[str]) -> list[tuple[str, str]]:
@@ -1071,6 +1162,7 @@ def _record_and_publish_event(
         detection_key=detection_key,
         payload=payload,
     )
+    CHANGE_FEED.publish(event_type, camera_id, detection_key=detection_key, message=payload)
     mqtt.publish_event(
         database_path,
         camera_id=camera_id,

@@ -4,6 +4,7 @@ import json
 import secrets
 import sqlite3
 from contextlib import contextmanager
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -42,6 +43,11 @@ def _decrypt_field(value: str | None) -> str | None:
         return decrypt_secret(_ENCRYPTION_KEY, value)
     except SecretDecryptionError:
         return value
+
+
+# Stream addresses usually contain the camera's user name and password.
+CAMERA_SECRET_FIELDS = ("password", "manual_stream_uri", "stream_uri", "manual_substream_uri", "substream_uri")
+CHANNEL_SECRET_FIELDS = ("stream_uri", "substream_uri")
 
 
 def _decrypt_row(row: dict[str, Any], fields: Iterable[str]) -> dict[str, Any]:
@@ -122,6 +128,8 @@ CREATE TABLE IF NOT EXISTS cameras (
     serial TEXT,
     manual_stream_uri TEXT,
     stream_uri TEXT,
+    manual_substream_uri TEXT,
+    substream_uri TEXT,
     recording_enabled INTEGER NOT NULL DEFAULT 0,
     recording_duration_seconds INTEGER NOT NULL DEFAULT 30,
     recording_pre_seconds INTEGER NOT NULL DEFAULT 0,
@@ -192,6 +200,7 @@ CREATE TABLE IF NOT EXISTS camera_channels (
     name TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     stream_uri TEXT,
+    substream_uri TEXT,
     last_seen_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -568,6 +577,50 @@ CREATE TABLE IF NOT EXISTS camera_zone_crossing_counts (
     FOREIGN KEY(zone_id) REFERENCES camera_detection_zones(id) ON DELETE CASCADE
 );
 
+-- One row per (camera, detected class, day, coarse grid cell) with a running count,
+-- rather than one row per raw detection - keeps row growth bounded by grid resolution
+-- and retention window regardless of how often something is actually detected
+-- (same upsert-a-counter shape as camera_zone_crossing_counts above).
+CREATE TABLE IF NOT EXISTS camera_detection_heatmap_cells (
+    camera_id INTEGER NOT NULL,
+    detection_key TEXT NOT NULL,
+    day TEXT NOT NULL,
+    cell_x INTEGER NOT NULL,
+    cell_y INTEGER NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (camera_id, detection_key, day, cell_x, cell_y),
+    FOREIGN KEY(camera_id) REFERENCES cameras(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_heatmap_camera_day ON camera_detection_heatmap_cells(camera_id, day);
+
+-- One row per camera per poll cycle (app/tbc/main.py:_refresh_camera), pruned by
+-- maintenance so this stays bounded - see prune_camera_health_samples.
+CREATE TABLE IF NOT EXISTS camera_health_samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    camera_id INTEGER NOT NULL,
+    checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    status TEXT NOT NULL,
+    cpu_percent REAL,
+    codec_rate REAL,
+    net_throughput REAL,
+    FOREIGN KEY(camera_id) REFERENCES cameras(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_health_samples_camera_checked ON camera_health_samples(camera_id, checked_at);
+
+CREATE TABLE IF NOT EXISTS site_map_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    image_filename TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS site_map_markers (
+    camera_id INTEGER PRIMARY KEY,
+    x_percent REAL NOT NULL,
+    y_percent REAL NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(camera_id) REFERENCES cameras(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS automation_rules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -626,6 +679,8 @@ CREATE TABLE IF NOT EXISTS network_device_events (
 -- startup same as the CREATE TABLE statements above.
 CREATE INDEX IF NOT EXISTS idx_recordings_camera_started ON recordings(camera_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_recordings_status ON recordings(status);
+CREATE INDEX IF NOT EXISTS idx_recordings_started ON recordings(started_at, id);
+CREATE INDEX IF NOT EXISTS idx_recordings_detection_started ON recordings(detection_key, started_at);
 CREATE INDEX IF NOT EXISTS idx_camera_events_camera_id ON camera_events(camera_id);
 CREATE INDEX IF NOT EXISTS idx_camera_detections_camera_id ON camera_detections(camera_id);
 CREATE INDEX IF NOT EXISTS idx_recognition_events_camera_id ON recognition_events(camera_id);
@@ -652,6 +707,9 @@ MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE cameras ADD COLUMN recording_storage_id INTEGER",
     "ALTER TABLE cameras ADD COLUMN recording_last_started_at TEXT",
     "ALTER TABLE cameras ADD COLUMN manual_stream_uri TEXT",
+    "ALTER TABLE cameras ADD COLUMN manual_substream_uri TEXT",
+    "ALTER TABLE cameras ADD COLUMN substream_uri TEXT",
+    "ALTER TABLE camera_channels ADD COLUMN substream_uri TEXT",
     "ALTER TABLE cameras ADD COLUMN performance_cpu REAL",
     "ALTER TABLE cameras ADD COLUMN performance_codec_rate INTEGER",
     "ALTER TABLE cameras ADD COLUMN performance_net_throughput INTEGER",
@@ -700,6 +758,12 @@ MIGRATIONS: tuple[str, ...] = (
     "ALTER TABLE recordings ADD COLUMN sub_color TEXT",
 )
 
+# Indexes on columns that only exist once MIGRATIONS has run, so they can't live in SCHEMA.
+POST_MIGRATION_INDEXES: tuple[str, ...] = (
+    "CREATE INDEX IF NOT EXISTS idx_recordings_sub_label ON recordings(sub_label) WHERE sub_label IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_recordings_sub_color ON recordings(sub_color) WHERE sub_color IS NOT NULL",
+)
+
 
 NOTIFICATION_EVENT_DEFAULTS: tuple[dict[str, str], ...] = (
     {"event_type": "recording_finished", "label": "Recording finished"},
@@ -745,6 +809,8 @@ def initialize(database_path: str, default_recordings_path: str = "/recordings")
             except sqlite3.OperationalError as exc:
                 if "duplicate column name" not in str(exc):
                     raise
+        for statement in POST_MIGRATION_INDEXES:
+            db.execute(statement)
         row = db.execute("SELECT COUNT(*) AS total FROM storage_targets").fetchone()
         if row["total"] == 0:
             db.execute(
@@ -781,8 +847,11 @@ def _encrypt_plaintext_secrets_in_place(database_path: str) -> None:
     if _ENCRYPTION_KEY is None:
         return
     with connect(database_path) as db:
+        # Overwrite the replaced plaintext in the file instead of only releasing its space.
+        db.execute("PRAGMA secure_delete=ON")
         for table, id_column, fields in (
-            ("cameras", "id", ("password",)),
+            ("cameras", "id", CAMERA_SECRET_FIELDS),
+            ("camera_channels", "id", CHANNEL_SECRET_FIELDS),
             ("cloud_accounts", "id", ("secret",)),
             ("network_accounts", "id", ("secret",)),
             ("storage_targets", "id", ("s3_secret_access_key", "webdav_password")),
@@ -972,7 +1041,7 @@ def list_cameras(database_path: str) -> list[dict[str, Any]]:
             ORDER BY c.name COLLATE NOCASE
             """
         ).fetchall()
-    return [_decrypt_row(dict(row), ("password",)) for row in rows]
+    return [_decrypt_row(dict(row), CAMERA_SECRET_FIELDS) for row in rows]
 
 
 def list_cameras_for_user(database_path: str, user_id: int, role: str) -> list[dict[str, Any]]:
@@ -996,7 +1065,7 @@ def list_cameras_for_user(database_path: str, user_id: int, role: str) -> list[d
             """,
             (user_id,),
         ).fetchall()
-    return [_decrypt_row(dict(row), ("password",)) for row in rows]
+    return [_decrypt_row(dict(row), CAMERA_SECRET_FIELDS) for row in rows]
 
 
 def get_camera(database_path: str, camera_id: int) -> dict[str, Any] | None:
@@ -1010,7 +1079,7 @@ def get_camera(database_path: str, camera_id: int) -> dict[str, Any] | None:
             """,
             (camera_id,),
         ).fetchone()
-    return _decrypt_row(dict(row), ("password",)) if row else None
+    return _decrypt_row(dict(row), CAMERA_SECRET_FIELDS) if row else None
 
 
 def count_cameras_by_module(database_path: str, module_key: str) -> int:
@@ -1796,7 +1865,7 @@ def create_camera(
             """,
             (
                 module_key, name, host, onvif_port, http_port, rtsp_port,
-                username, _encrypt_field(password), manual_stream_uri,
+                username, _encrypt_field(password), _encrypt_field(manual_stream_uri),
             ),
         )
         return int(cursor.lastrowid)
@@ -1820,6 +1889,8 @@ def update_camera_connection(
     rtsp_port: int | None = None,
     manual_stream_uri: str | None = None,
     clear_manual_stream_uri: bool = False,
+    manual_substream_uri: str | None = None,
+    clear_manual_substream_uri: bool = False,
 ) -> None:
     with connect(database_path) as db:
         db.execute(
@@ -1837,11 +1908,16 @@ def update_camera_connection(
                        WHEN ? IS NOT NULL THEN ?
                        ELSE manual_stream_uri
                    END,
+                   manual_substream_uri = CASE
+                       WHEN ? = 1 THEN NULL
+                       ELSE COALESCE(?, manual_substream_uri)
+                   END,
                    manufacturer = NULL,
                    model = NULL,
                    firmware = NULL,
                    serial = NULL,
                    stream_uri = NULL,
+                   substream_uri = NULL,
                    last_probe_status = NULL,
                    last_probe_message = NULL,
                    updated_at = CURRENT_TIMESTAMP
@@ -1851,7 +1927,9 @@ def update_camera_connection(
                 name, host, onvif_port, http_port, rtsp_port, username, _encrypt_field(password),
                 1 if clear_manual_stream_uri else 0,
                 manual_stream_uri,
-                manual_stream_uri,
+                _encrypt_field(manual_stream_uri),
+                1 if clear_manual_substream_uri else 0,
+                _encrypt_field(manual_substream_uri),
                 camera_id,
             ),
         )
@@ -1862,18 +1940,23 @@ def upsert_camera_channels(database_path: str, camera_id: int, channels: Iterabl
         for channel in channels:
             channel_index = int(channel["channel_index"])
             name = str(channel.get("name") or f"Channel {channel_index + 1}")
-            stream_uri = channel.get("stream_uri")
+            stream_uri = _encrypt_field(channel.get("stream_uri"))
+            substream_uri = _encrypt_field(channel.get("substream_uri"))
             db.execute(
                 """
-                INSERT INTO camera_channels (camera_id, channel_index, name, stream_uri, last_seen_at)
-                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+                INSERT INTO camera_channels (camera_id, channel_index, name, stream_uri, substream_uri, last_seen_at)
+                VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(camera_id, channel_index) DO UPDATE SET
                     name = COALESCE(camera_channels.name, excluded.name),
                     stream_uri = COALESCE(excluded.stream_uri, camera_channels.stream_uri),
+                    substream_uri = CASE
+                        WHEN excluded.stream_uri IS NULL THEN camera_channels.substream_uri
+                        ELSE excluded.substream_uri
+                    END,
                     last_seen_at = CURRENT_TIMESTAMP,
                     updated_at = CURRENT_TIMESTAMP
                 """,
-                (camera_id, channel_index, name, stream_uri),
+                (camera_id, channel_index, name, stream_uri, substream_uri),
             )
 
 
@@ -1888,7 +1971,7 @@ def list_camera_channels(database_path: str, camera_id: int) -> list[dict[str, A
             """,
             (camera_id,),
         ).fetchall()
-    return [dict(row) for row in rows]
+    return [_decrypt_row(dict(row), CHANNEL_SECRET_FIELDS) for row in rows]
 
 
 def list_camera_channels_for_cameras(
@@ -1912,7 +1995,7 @@ def list_camera_channels_for_cameras(
         ).fetchall()
     channels_by_camera: dict[int, list[dict[str, Any]]] = {camera_id: [] for camera_id in camera_ids}
     for row in rows:
-        channels_by_camera[row["camera_id"]].append(dict(row))
+        channels_by_camera[row["camera_id"]].append(_decrypt_row(dict(row), CHANNEL_SECRET_FIELDS))
     return channels_by_camera
 
 
@@ -1927,7 +2010,7 @@ def get_camera_channel(database_path: str, channel_id: int) -> dict[str, Any] | 
             """,
             (channel_id,),
         ).fetchone()
-    return dict(row) if row else None
+    return _decrypt_row(dict(row), (*CHANNEL_SECRET_FIELDS, "camera_stream_uri")) if row else None
 
 
 def update_camera_channel(database_path: str, channel_id: int, *, name: str, enabled: bool) -> None:
@@ -2250,6 +2333,61 @@ def reset_zone_crossing_counts(database_path: str, zone_id: int) -> None:
         db.execute("DELETE FROM camera_zone_crossing_counts WHERE zone_id = ?", (zone_id,))
 
 
+def increment_heatmap_cells(
+    database_path: str, camera_id: int, day: str, cells: Iterable[tuple[str, int, int]]
+) -> None:
+    """Bump (detection_key, cell_x, cell_y) counters for one camera/day in one transaction.
+
+    `cells` may repeat the same (detection_key, cell_x, cell_y) more than once (e.g. several
+    detections of the same class landed in the same grid cell within one frame) - each
+    occurrence increments the counter separately, same as if called individually.
+    """
+    with connect(database_path) as db:
+        for detection_key, cell_x, cell_y in cells:
+            db.execute(
+                """
+                INSERT INTO camera_detection_heatmap_cells
+                    (camera_id, detection_key, day, cell_x, cell_y, count)
+                VALUES (?, ?, ?, ?, ?, 1)
+                ON CONFLICT(camera_id, detection_key, day, cell_x, cell_y) DO UPDATE SET
+                    count = count + 1
+                """,
+                (camera_id, detection_key, day, cell_x, cell_y),
+            )
+
+
+def get_detection_heatmap(
+    database_path: str,
+    camera_id: int,
+    *,
+    since_day: str | None = None,
+    detection_key: str | None = None,
+) -> list[dict[str, Any]]:
+    query = (
+        "SELECT cell_x, cell_y, SUM(count) AS count FROM camera_detection_heatmap_cells "
+        "WHERE camera_id = ?"
+    )
+    params: list[Any] = [camera_id]
+    if since_day:
+        query += " AND day >= ?"
+        params.append(since_day)
+    if detection_key:
+        query += " AND detection_key = ?"
+        params.append(detection_key)
+    query += " GROUP BY cell_x, cell_y"
+    with connect(database_path) as db:
+        rows = db.execute(query, params).fetchall()
+    return [{"cell_x": row["cell_x"], "cell_y": row["cell_y"], "count": row["count"]} for row in rows]
+
+
+def prune_detection_heatmap(database_path: str, *, max_age_days: int = 90) -> None:
+    with connect(database_path) as db:
+        db.execute(
+            "DELETE FROM camera_detection_heatmap_cells WHERE day < date('now', ?)",
+            (f"-{max_age_days} days",),
+        )
+
+
 def mark_recording_started(database_path: str, camera_id: int) -> None:
     with connect(database_path) as db:
         db.execute(
@@ -2509,6 +2647,17 @@ def get_recording(database_path: str, recording_id: int) -> dict[str, Any] | Non
     return _decrypt_row(dict(row), ("s3_secret_access_key", "webdav_password")) if row else None
 
 
+def _date_to_bound(date_to: str) -> tuple[str, str]:
+    """A plain date means "including that day" - compared as text, "2026-01-05" would
+    otherwise sort before every timestamp of January 5th and drop the whole day."""
+    try:
+        if len(date_to) == 10:
+            return "<", (date.fromisoformat(date_to) + timedelta(days=1)).isoformat()
+    except (ValueError, OverflowError):
+        pass
+    return "<=", date_to
+
+
 def _recording_filters(
     *,
     camera_id: int | None,
@@ -2535,8 +2684,9 @@ def _recording_filters(
         filters.append("r.started_at >= ?")
         params.append(date_from)
     if date_to:
-        filters.append("r.started_at <= ?")
-        params.append(date_to)
+        operator, value = _date_to_bound(date_to)
+        filters.append(f"r.started_at {operator} ?")
+        params.append(value)
     if sub_label:
         filters.append("r.sub_label = ?")
         params.append(sub_label)
@@ -2709,17 +2859,54 @@ def list_ready_recording_ids_by_camera_event(
 
 
 def list_ready_recordings_for_cleanup(database_path: str) -> list[dict[str, Any]]:
+    """Only the columns retention rules are evaluated on - this walks the whole archive, so
+    full rows are loaded separately (get_cleanup_recordings) for the few clips selected."""
     with connect(database_path) as db:
         rows = db.execute(
             """
-            SELECT r.*, c.name AS camera_name
-              FROM recordings r
-              JOIN cameras c ON c.id = r.camera_id
-             WHERE r.status = 'ready' AND r.locked = 0
-             ORDER BY r.started_at ASC, r.id ASC
+            SELECT id, camera_id, detection_key, storage_id, size_bytes, started_at
+              FROM recordings
+             WHERE status = 'ready' AND locked = 0
+             ORDER BY started_at ASC, id ASC
             """
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+def get_cleanup_recordings(database_path: str, recording_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
+    """Full rows by id; clips locked or removed since they were selected are left out."""
+    ids = list(recording_ids)
+    result: dict[int, dict[str, Any]] = {}
+    with connect(database_path) as db:
+        # Chunked to stay below SQLite's bound-parameter limit (999 on older builds).
+        for start in range(0, len(ids), 500):
+            chunk = ids[start : start + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = db.execute(
+                f"""
+                SELECT r.*, c.name AS camera_name
+                  FROM recordings r
+                  JOIN cameras c ON c.id = r.camera_id
+                 WHERE r.id IN ({placeholders}) AND r.status = 'ready' AND r.locked = 0
+                """,
+                chunk,
+            ).fetchall()
+            result.update((int(row["id"]), dict(row)) for row in rows)
+    return result
+
+
+def sum_recording_bytes_by_storage(database_path: str) -> dict[int, int]:
+    """Bytes of ready, unlocked clips per storage target."""
+    with connect(database_path) as db:
+        rows = db.execute(
+            """
+            SELECT storage_id, COALESCE(SUM(size_bytes), 0) AS total
+              FROM recordings
+             WHERE status = 'ready' AND locked = 0 AND storage_id IS NOT NULL
+             GROUP BY storage_id
+            """
+        ).fetchall()
+    return {int(row["storage_id"]): int(row["total"]) for row in rows}
 
 
 def list_retention_rules(database_path: str) -> list[dict[str, Any]]:
@@ -2823,6 +3010,39 @@ def get_camera_quota_rule(database_path: str, camera_id: int) -> dict[str, Any] 
             (camera_id,),
         ).fetchone()
     return dict(row) if row else None
+
+
+def recording_totals_by_camera(database_path: str, *, since: str) -> dict[int, dict[str, int]]:
+    """Per camera: event clips since `since`, and bytes used by all of its recordings."""
+    with connect(database_path) as db:
+        rows = db.execute(
+            """
+            SELECT camera_id,
+                   SUM(detection_key != 'continuous' AND started_at >= ?) AS clips,
+                   COALESCE(SUM(size_bytes), 0) AS size_bytes
+              FROM recordings
+             WHERE status = 'ready'
+             GROUP BY camera_id
+            """,
+            (since,),
+        ).fetchall()
+    return {
+        int(row["camera_id"]): {"clips": int(row["clips"] or 0), "size_bytes": int(row["size_bytes"])} for row in rows
+    }
+
+
+def recording_bytes_by_storage(database_path: str) -> dict[int, int]:
+    """Bytes of all finished recordings per storage target, locked ones included."""
+    with connect(database_path) as db:
+        rows = db.execute(
+            """
+            SELECT storage_id, COALESCE(SUM(size_bytes), 0) AS total
+              FROM recordings
+             WHERE status = 'ready' AND storage_id IS NOT NULL
+             GROUP BY storage_id
+            """
+        ).fetchall()
+    return {int(row["storage_id"]): int(row["total"]) for row in rows}
 
 
 def camera_recording_usage_bytes(database_path: str, camera_id: int) -> int:
@@ -3051,6 +3271,7 @@ def update_camera_probe(
     firmware: str | None = None,
     serial: str | None = None,
     stream_uri: str | None = None,
+    substream_uri: str | None = None,
     metrics: dict[str, int | float] | None = None,
 ) -> None:
     metrics = metrics or {}
@@ -3063,6 +3284,7 @@ def update_camera_probe(
                    firmware = COALESCE(?, firmware),
                    serial = COALESCE(?, serial),
                    stream_uri = COALESCE(?, stream_uri),
+                   substream_uri = CASE WHEN ? IS NULL THEN substream_uri ELSE ? END,
                    performance_cpu = ?,
                    performance_codec_rate = ?,
                    performance_net_throughput = ?,
@@ -3077,7 +3299,9 @@ def update_camera_probe(
                 model,
                 firmware,
                 serial,
+                _encrypt_field(stream_uri),
                 stream_uri,
+                _encrypt_field(substream_uri),
                 metrics.get("cpu_used"),
                 metrics.get("codec_rate"),
                 metrics.get("net_throughput"),
@@ -3085,6 +3309,60 @@ def update_camera_probe(
                 message,
                 camera_id,
             ),
+        )
+
+
+def insert_camera_health_sample(
+    database_path: str,
+    camera_id: int,
+    *,
+    status: str,
+    cpu_percent: float | None,
+    codec_rate: float | None,
+    net_throughput: float | None,
+) -> None:
+    with connect(database_path) as db:
+        db.execute(
+            """
+            INSERT INTO camera_health_samples (camera_id, status, cpu_percent, codec_rate, net_throughput)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (camera_id, status, cpu_percent, codec_rate, net_throughput),
+        )
+
+
+def list_camera_health_history(
+    database_path: str, camera_id: int, *, since: str, bucket_seconds: int
+) -> list[dict[str, Any]]:
+    """Bucketed time-series for the health-history chart - aggregated in SQL rather than
+    returning one row per sample, since a 30-day window at a 60s poll interval would
+    otherwise be tens of thousands of raw rows for the client to plot.
+    """
+    with connect(database_path) as db:
+        rows = db.execute(
+            """
+            SELECT
+                MIN(checked_at) AS bucket_start,
+                AVG(cpu_percent) AS avg_cpu_percent,
+                AVG(codec_rate) AS avg_codec_rate,
+                AVG(net_throughput) AS avg_net_throughput,
+                SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END) AS error_count,
+                COUNT(*) AS sample_count
+              FROM camera_health_samples
+             WHERE camera_id = ? AND checked_at >= ?
+             GROUP BY CAST(strftime('%s', checked_at) AS INTEGER) / ?
+             ORDER BY bucket_start
+            """,
+            (camera_id, since, bucket_seconds),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def prune_camera_health_samples(database_path: str, *, max_age_days: int = 30) -> None:
+    with connect(database_path) as db:
+        db.execute(
+            "DELETE FROM camera_health_samples WHERE checked_at < datetime('now', ?)",
+            (f"-{max_age_days} days",),
         )
 
 
@@ -3134,6 +3412,26 @@ def list_detections(database_path: str, camera_id: int) -> list[dict[str, Any]]:
              ORDER BY channel IS NULL, channel, category, label COLLATE NOCASE
             """,
             (camera_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def list_active_local_detections(database_path: str, camera_ids: list[int]) -> list[dict[str, Any]]:
+    if not camera_ids:
+        return []
+    placeholders = ",".join("?" for _ in camera_ids)
+    with connect(database_path) as db:
+        rows = db.execute(
+            f"""
+            SELECT camera_id, detection_key, label, raw_value
+              FROM camera_detections
+             WHERE camera_id IN ({placeholders})
+               AND source = 'local_ai'
+               AND active = 1
+               AND raw_value IS NOT NULL
+             ORDER BY camera_id, label COLLATE NOCASE
+            """,
+            camera_ids,
         ).fetchall()
     return [dict(row) for row in rows]
 
@@ -3680,6 +3978,57 @@ def set_birdseye_camera_ids(database_path: str, camera_ids: list[int]) -> None:
         )
 
 
+def get_site_map_image_filename(database_path: str) -> str | None:
+    with connect(database_path) as db:
+        row = db.execute("SELECT image_filename FROM site_map_settings WHERE id = 1").fetchone()
+    return str(row["image_filename"]) if row and row["image_filename"] else None
+
+
+def set_site_map_image_filename(database_path: str, image_filename: str) -> None:
+    with connect(database_path) as db:
+        db.execute(
+            """
+            INSERT INTO site_map_settings (id, image_filename)
+            VALUES (1, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                image_filename = excluded.image_filename,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (image_filename,),
+        )
+
+
+def list_site_map_markers(database_path: str) -> list[dict[str, Any]]:
+    with connect(database_path) as db:
+        rows = db.execute("SELECT camera_id, x_percent, y_percent FROM site_map_markers").fetchall()
+    return [
+        {"camera_id": int(row["camera_id"]), "x_percent": row["x_percent"], "y_percent": row["y_percent"]}
+        for row in rows
+    ]
+
+
+def set_site_map_marker(database_path: str, camera_id: int, *, x_percent: float, y_percent: float) -> None:
+    x_percent = max(0.0, min(100.0, x_percent))
+    y_percent = max(0.0, min(100.0, y_percent))
+    with connect(database_path) as db:
+        db.execute(
+            """
+            INSERT INTO site_map_markers (camera_id, x_percent, y_percent)
+            VALUES (?, ?, ?)
+            ON CONFLICT(camera_id) DO UPDATE SET
+                x_percent = excluded.x_percent,
+                y_percent = excluded.y_percent,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (camera_id, x_percent, y_percent),
+        )
+
+
+def delete_site_map_marker(database_path: str, camera_id: int) -> None:
+    with connect(database_path) as db:
+        db.execute("DELETE FROM site_map_markers WHERE camera_id = ?", (camera_id,))
+
+
 def _generate_homekit_pincode() -> str:
     digits = [str(secrets.randbelow(10)) for _ in range(8)]
     return f"{''.join(digits[:3])}-{''.join(digits[3:5])}-{''.join(digits[5:])}"
@@ -3866,8 +4215,9 @@ def list_recording_embeddings(
         filters.append("r.started_at >= ?")
         params.append(date_from)
     if date_to:
-        filters.append("r.started_at <= ?")
-        params.append(date_to)
+        operator, value = _date_to_bound(date_to)
+        filters.append(f"r.started_at {operator} ?")
+        params.append(value)
     join_access = ""
     if role != "admin":
         join_access = "JOIN user_camera_access a ON a.camera_id = r.camera_id AND a.user_id = ?"
@@ -4027,6 +4377,19 @@ def _recognition_event_filters(
         params.append(date_to)
     where = f"WHERE {' AND '.join(filters)}" if filters else ""
     return where, params
+
+
+def latest_recognition_events(database_path: str) -> list[dict[str, Any]]:
+    """The most recent face and plate event of every camera."""
+    with connect(database_path) as db:
+        rows = db.execute(
+            """
+            SELECT *
+              FROM recognition_events
+             WHERE id IN (SELECT MAX(id) FROM recognition_events GROUP BY camera_id, kind)
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def list_recognition_events(
@@ -4239,6 +4602,14 @@ def update_automation_rule(
                 message_template,
                 rule_id,
             ),
+        )
+
+
+def set_automation_rule_enabled(database_path: str, rule_id: int, enabled: bool) -> None:
+    with connect(database_path) as db:
+        db.execute(
+            "UPDATE automation_rules SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (1 if enabled else 0, rule_id),
         )
 
 

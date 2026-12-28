@@ -115,7 +115,7 @@
       </form>
       <a class="secondary-button" href="{{ ingress_prefix }}/cloud-accounts/{{ account.id }}/devices" data-i18n="cloud_account.discover_devices">Discover devices</a>
       {% endif %}
-      <form method="post" action="{{ ingress_prefix }}/cloud-accounts/{{ account.id }}/delete">
+      <form method="post" action="{{ ingress_prefix }}/cloud-accounts/{{ account.id }}/delete" data-confirm-item="{{ account.label }}">
         <button class="danger-button" type="submit" data-i18n="plugin.remove">Remove</button>
       </form>
     </div>

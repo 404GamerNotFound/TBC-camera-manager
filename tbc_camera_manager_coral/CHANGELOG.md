@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.14.0 - "Home Assistant integration"
+- Kept the Coral Home Assistant app in version lockstep with the standard 0.14.0 release, including
+  the new API for the Home Assistant integration.
+
+## 0.13.4 - "New README"
+- Version bump to match the regular Home Assistant app. The 0.13.4 release only updates the README; the
+  application itself is unchanged.
+
+## 0.13.3 - "Faster SD card view"
+
+- Kept the Coral Home Assistant app in version lockstep with the standard
+  0.13.3 release, including the SD-card fixes on the activity page.
+
+## 0.13.2 - "SD card playback"
+
+- Kept the Coral Home Assistant app in version lockstep with the standard
+  0.13.2 release, including the SD-card fixes on the timeline.
+
+## 0.13.1 - "Security updates"
+
+- Kept the Coral Home Assistant app in version lockstep with the standard
+  0.13.1 release, including the updated image libraries.
+- The Edge TPU runtime now comes from Google's release archive, because Google
+  shut down the package repository used before.
+
+## 0.13.0 - "Timeline, live wall & privacy"
+
+- Kept the Coral Home Assistant app in version lockstep with the standard
+  0.13.0 release, including the rebuilt timeline and live wall, low-resolution
+  streams for live tiles, encrypted stream addresses, the site map, counting
+  lines, and synchronized multi-camera playback.
+
 ## 0.12.0 - "Search, store & detect"
 
 - Kept the Coral Home Assistant app in version lockstep with the standard

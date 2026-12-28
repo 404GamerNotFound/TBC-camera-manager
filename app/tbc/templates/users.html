@@ -88,11 +88,11 @@
       </form>
       <div class="button-row">
         {% if user.totp_enabled %}
-        <form method="post" action="{{ ingress_prefix }}/users/{{ user.id }}/totp-disable">
+        <form method="post" action="{{ ingress_prefix }}/users/{{ user.id }}/totp-disable" data-confirm data-confirm-item="{{ user.username }}">
           <button class="secondary-button" type="submit" data-i18n="twofactor.admin_disable">Disable 2FA</button>
         </form>
         {% endif %}
-        <form method="post" action="{{ ingress_prefix }}/users/{{ user.id }}/delete">
+        <form method="post" action="{{ ingress_prefix }}/users/{{ user.id }}/delete" data-confirm-item="{{ user.username }}">
           <button class="danger-button" type="submit" data-i18n="common.delete">Delete</button>
         </form>
       </div>

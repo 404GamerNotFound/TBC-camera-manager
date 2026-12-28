@@ -9,10 +9,8 @@
   const layoutForm = document.querySelector("[data-live-layout-form]");
   const rotationToggle = document.querySelector("[data-live-rotation-toggle]");
   const grid = document.querySelector("[data-live-grid]");
-  const soloOverlay = document.querySelector("[data-live-solo-overlay]");
-  const soloTitle = document.querySelector("[data-live-solo-title]");
-  const soloPlayerContainer = document.querySelector("[data-live-solo-player]");
-  const soloCloseButton = document.querySelector("[data-live-solo-close]");
+  const columnButtons = [...document.querySelectorAll("[data-live-columns-choice]")];
+  const unfocusButton = document.querySelector("[data-live-unfocus]");
   const initialItemsElement = document.querySelector("[data-live-initial-items]");
 
   const initialItems = (() => {
@@ -43,8 +41,8 @@
   const byKey = new Map(cards.map((card) => [card.dataset.liveKey, card]));
   const latestItems = new Map();
   let pollTimer = null;
-  let soloPlayer = null;
-  let soloKey = null;
+  let focusedKey = null;
+  let suspended = false;
 
   // --- WebRTC (go2rtc) transport preference --------------------------------
   // The admin-side toggle (live.html's layout form) only decides whether
@@ -95,11 +93,40 @@
     return t("live.waiting");
   };
 
+  // --- Picture quality -------------------------------------------------------
+  // Tiles show the camera's low-resolution stream if it has one (item.tile). The full stream is
+  // only requested for the enlarged camera and for tiles about as large as that.
+  const FULL_QUALITY_MIN_WIDTH = 700;
+
+  const wantsFullQuality = (card) =>
+    focusedKey ? card.dataset.liveKey === focusedKey : !card.hidden && card.clientWidth >= FULL_QUALITY_MIN_WIDTH;
+
+  const fullQualityMissing = (item) =>
+    item.tile.stream_key !== item.stream_key && item.status !== "running" && wantsFullQuality(byKey.get(item.key));
+
+  // The item with the stream its tile should show now. Until the full stream runs, the small one
+  // stays on screen.
+  const shownStream = (item) => {
+    const card = byKey.get(item.key);
+    const full = card && item.status === "running" && (wantsFullQuality(card) || item.tile.status !== "running");
+    return full ? item : { ...item, ...item.tile };
+  };
+
+  const endPlayer = (container, slot) => {
+    const player = container[slot];
+    if (!player) return null;
+    container[slot] = null;
+    player.destroy();
+    // Browsers playing HLS themselves would go on loading, which keeps the stream alive.
+    player.video.pause();
+    player.video.removeAttribute("src");
+    player.video.load();
+    return player;
+  };
+
   const destroyPlayer = (container) => {
-    if (container._tbcPlayer) {
-      container._tbcPlayer.destroy();
-      container._tbcPlayer = null;
-    }
+    endPlayer(container, "_tbcNext");
+    endPlayer(container, "_tbcPlayer");
   };
 
   const ensurePlaceholder = (container, status) => {
@@ -118,9 +145,8 @@
 
   // Builds the TBCPlayer options for a live item, including the WebRTC
   // connect-timeout/drop fallback wiring when the chosen transport is
-  // "webrtc". Shared by the grid tiles and the solo overlay so both honor the
-  // same per-tile transport preference and fallback behavior.
-  const makeLiveOptions = (item, cameraId, channel, canControl, onFallback) => {
+  // "webrtc".
+  const makeLiveOptions = (item, cameraId, channel, canControl, isShown, onFallback) => {
     const transport = getPreferredTransport(item);
     const src = transport === "webrtc" ? item.webrtc_offer_url : item.playlist_url;
     const options = {
@@ -139,7 +165,8 @@
           window.clearTimeout(timeoutId);
           timeoutId = null;
         }
-        if (webrtcFallback.has(item.key)) return;
+        // Replaced in the meantime, e.g. by the stream of another quality.
+        if (!isShown() || webrtcFallback.has(item.key)) return;
         webrtcFallback.add(item.key);
         onFallback();
       };
@@ -176,16 +203,26 @@
   const ensureVideo = (container, item) => {
     const transport = getPreferredTransport(item);
     const src = transport === "webrtc" ? item.webrtc_offer_url : item.playlist_url;
-    const current = container.querySelector("video");
-    if (current && current.dataset.tbcSrc === src && current.dataset.tbcTransport === transport) {
-      updateTransportSwitch(container.closest("[data-live-card]"), item);
-      return;
+    const card = container.closest("[data-live-card]");
+    const shows = (player) => player?.video.dataset.tbcSrc === src && player.video.dataset.tbcTransport === transport;
+    const removeLayer = (slot) => endPlayer(container, slot)?.shell.parentElement.remove();
+    updateTransportSwitch(card, item);
+    if (shows(container._tbcNext)) return;
+    removeLayer("_tbcNext");
+    if (shows(container._tbcPlayer)) return;
+
+    // A picture that is already playing stays until the new stream shows its first one.
+    const playing = container._tbcPlayer?.video.readyState >= 2;
+    if (!playing) {
+      destroyPlayer(container);
+      container.innerHTML = "";
     }
-    destroyPlayer(container);
-    container.innerHTML = "";
+    const layer = document.createElement("div");
+    layer.className = "live-layer";
     const video = document.createElement("video");
     video.className = "live-video";
-    container.append(video);
+    layer.append(video);
+    container.append(layer);
     const cameraId = container.dataset.cameraId;
     const canControl = container.dataset.canControl === "1" && !!item.ptz_supported;
     const options = makeLiveOptions(
@@ -193,10 +230,37 @@
       cameraId,
       Number(container.dataset.controlChannel || 0),
       canControl,
-      () => ensureVideo(container, item)
+      () => container.contains(video),
+      () => {
+        const latest = latestItems.get(item.key);
+        if (latest) renderItem(latest);
+      }
     );
-    container._tbcPlayer = new window.TBCPlayer(video, options);
-    updateTransportSwitch(container.closest("[data-live-card]"), item);
+    const player = new window.TBCPlayer(video, options);
+    if (!playing) {
+      container._tbcPlayer = player;
+      return;
+    }
+    container._tbcNext = player;
+    layer.classList.add("is-loading");
+    const swap = () => {
+      if (container._tbcNext !== player) return;
+      if (container.contains(document.fullscreenElement)) {
+        // Removing the old player now would throw the viewer out of full screen.
+        document.addEventListener("fullscreenchange", swap, { once: true });
+        return;
+      }
+      const old = container._tbcPlayer?.video;
+      if (old && !old.muted) {
+        video.volume = old.volume;
+        video.muted = false;
+      }
+      container._tbcNext = null;
+      removeLayer("_tbcPlayer");
+      container._tbcPlayer = player;
+      layer.classList.remove("is-loading");
+    };
+    video.addEventListener("playing", swap, { once: true });
   };
 
   // Without a manual restart button on the wall, a camera that once
@@ -208,17 +272,20 @@
 
   const maybeAutoRetry = (item) => {
     if (item.status !== "failed") return;
-    const last = lastAutoRetry.get(item.key) || 0;
+    const last = lastAutoRetry.get(item.stream_key) || 0;
     const now = Date.now();
     if (now - last < AUTO_RETRY_COOLDOWN_MS) return;
-    lastAutoRetry.set(item.key, now);
-    startLiveItem(item.key).catch(() => {});
+    lastAutoRetry.set(item.stream_key, now);
+    startLiveItem(item.stream_key).catch(() => {});
   };
 
-  const renderItem = (item) => {
-    latestItems.set(item.key, item);
-    const card = byKey.get(item.key);
+  const renderItem = (latest) => {
+    if (suspended) return;
+    latestItems.set(latest.key, latest);
+    const card = byKey.get(latest.key);
     if (!card) return;
+    const item = shownStream(latest);
+    card.dataset.liveState = item.status;
     const pill = card.querySelector("[data-live-status]");
     const message = card.querySelector("[data-live-message]");
     const errorDetails = card.querySelector("[data-live-error-details]");
@@ -253,7 +320,7 @@
 
   const renderItems = (items) => {
     items.forEach(renderItem);
-    setSummary(items);
+    setSummary(items.map(shownStream));
   };
 
   // The Home Assistant Supervisor strips the ingress prefix before forwarding
@@ -291,7 +358,8 @@
   };
 
   const refresh = async () => {
-    const data = await fetchJson("/api/live/status");
+    const full = cards.filter(wantsFullQuality).map((card) => encodeURIComponent(card.dataset.liveKey));
+    const data = await fetchJson(`/api/live/status?watching=1&full=${full.join(",")}`);
     renderItems(data.items || []);
     return data.items || [];
   };
@@ -304,8 +372,13 @@
   let pollFailures = 0;
 
   const schedulePolling = () => {
-    window.clearInterval(pollTimer);
-    pollTimer = window.setInterval(() => {
+    window.clearTimeout(pollTimer);
+    if (suspended) return;
+    // Look more often while a stream is about to appear.
+    const starting = [...latestItems.values()].some(
+      (item) => shownStream(item).status === "starting" || fullQualityMissing(item)
+    );
+    pollTimer = window.setTimeout(() => {
       refresh()
         .then(() => {
           pollFailures = 0;
@@ -323,97 +396,151 @@
           if (pollFailures < 2 || !summary || latestItems.size) return;
           summary.className = "status-pill status-warning";
           summary.textContent = t("live.starting");
-        });
-    }, 3000);
+        })
+        .finally(schedulePolling);
+    }, starting ? 1000 : 3000);
   };
 
-  // --- Fullscreen / kiosk mode -------------------------------------------
-  const isFullscreen = () => !!document.fullscreenElement;
+  // --- Hidden page -----------------------------------------------------------
+  // Nobody watches a hidden tab: end its players and stop asking, so the server can stop the
+  // streams. A short look at another tab does not interrupt anything.
+  const SUSPEND_AFTER_MS = 30000;
+  let suspendTimer = null;
 
-  const applyKioskState = () => {
-    const active = isFullscreen();
+  const suspend = () => {
+    if (!document.hidden || document.pictureInPictureElement) return;
+    suspended = true;
+    window.clearTimeout(pollTimer);
+    cards.forEach((card) => {
+      ensurePlaceholder(card.querySelector("[data-live-player]"), "starting");
+      card.dataset.liveState = "starting";
+    });
+  };
+
+  document.addEventListener("visibilitychange", () => {
+    window.clearTimeout(suspendTimer);
+    if (document.hidden) {
+      suspendTimer = window.setTimeout(suspend, SUSPEND_AFTER_MS);
+    } else if (suspended) {
+      suspended = false;
+      refresh().catch(() => {}).finally(schedulePolling);
+    }
+  });
+
+  // --- Fullscreen / kiosk mode -------------------------------------------
+  const setKiosk = (active) => {
     document.body.classList.toggle("live-kiosk", active);
     if (kioskExitButton) kioskExitButton.hidden = !active;
+    layoutChanged();
+  };
+
+  const leaveKiosk = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else setKiosk(false);
   };
 
   fullscreenButton?.addEventListener("click", () => {
-    if (isFullscreen()) {
-      document.exitFullscreen?.();
-    } else {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    }
+    const root = document.documentElement;
+    // iPhones and some embedded browsers have no page fullscreen: still hide the app's own bars.
+    if (!root.requestFullscreen) setKiosk(true);
+    else root.requestFullscreen().catch(() => setKiosk(true));
   });
 
-  kioskExitButton?.addEventListener("click", () => {
-    document.exitFullscreen?.();
-  });
+  kioskExitButton?.addEventListener("click", leaveKiosk);
 
-  document.addEventListener("fullscreenchange", applyKioskState);
+  // A single player going fullscreen fires this too; only the whole page is the kiosk.
+  document.addEventListener("fullscreenchange", () => setKiosk(document.fullscreenElement === document.documentElement));
 
-  // --- Solo / focused view -------------------------------------------------
-  const closeSolo = () => {
-    if (soloPlayer) {
-      soloPlayer.destroy();
-      soloPlayer = null;
-    }
-    soloKey = null;
-    if (soloPlayerContainer) soloPlayerContainer.innerHTML = "";
-    if (soloOverlay) soloOverlay.hidden = true;
+  // --- Columns -------------------------------------------------------------
+  // The administrator's layout is the default; a viewer can pick another number of columns for
+  // this browser. Tiles never span more columns than there are, or the grid would grow sideways.
+  const COLUMNS_STORAGE_KEY = "tbc-live-columns";
+  const phone = window.matchMedia("(max-width: 760px)");
+  let columns = 3;
+
+  // Detection boxes are drawn for the player's current size and are redrawn on resize.
+  const layoutChanged = () => window.dispatchEvent(new Event("resize"));
+
+  const applySpan = (card, columnSpan, rowSpan) => {
+    const width = Math.min(columns, columnSpan);
+    card.style.gridColumn = `span ${width}`;
+    card.style.gridRow = `span ${phone.matches ? width : rowSpan}`;
   };
 
-  const openSolo = (key) => {
-    const item = latestItems.get(key);
-    const card = byKey.get(key);
-    if (!item || !card || item.status !== "running" || !soloOverlay || !soloPlayerContainer) return;
-    closeSolo();
-    soloKey = key;
-    if (soloTitle) soloTitle.textContent = card.dataset.liveName || item.name || "";
-    const video = document.createElement("video");
-    video.className = "live-video";
-    soloPlayerContainer.appendChild(video);
-    const player = card.querySelector("[data-live-player]");
-    const cameraId = player?.dataset.cameraId;
-    const canControl = player?.dataset.canControl === "1" && !!item.ptz_supported;
-    const options = makeLiveOptions(
-      item,
-      cameraId,
-      Number(player?.dataset.controlChannel || 0),
-      canControl,
-      () => {
-        if (soloKey === key) openSolo(key);
-      }
-    );
-    soloPlayer = new window.TBCPlayer(video, options);
-    soloOverlay.hidden = false;
+  const applyColumns = () => {
+    const stored = window.localStorage.getItem(COLUMNS_STORAGE_KEY) || "";
+    const choice = columnButtons.some((button) => button.dataset.liveColumnsChoice === stored) ? stored : "";
+    columnButtons.forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.liveColumnsChoice === choice));
+    });
+    if (phone.matches) columns = choice ? 2 : 1;
+    else columns = Number(choice || grid.dataset.liveColumns || 3);
+    grid.style.setProperty("--live-columns", columns);
+    cards.forEach((card) => applySpan(card, Number(card.dataset.columnSpan || 1), Number(card.dataset.rowSpan || 1)));
+    applyRotation();
+    layoutChanged();
+  };
+
+  columnButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      window.localStorage.setItem(COLUMNS_STORAGE_KEY, button.dataset.liveColumnsChoice);
+      applyColumns();
+    });
+  });
+  phone.addEventListener("change", () => applyColumns());
+
+  // --- Focus: one camera large, the others next to it ------------------------
+  // Only CSS changes, so every stream keeps playing. The camera is kept in the address, so a
+  // reload or a bookmark opens the same view.
+  const setFocus = (key) => {
+    focusedKey = byKey.has(key) ? key : null;
+    grid.classList.toggle("is-focus", !!focusedKey);
+    cards.forEach((card) => {
+      const focused = card.dataset.liveKey === focusedKey;
+      card.classList.toggle("is-focused", focused);
+      card.querySelector("[data-live-focus]")?.setAttribute("aria-pressed", String(focused));
+    });
+    document.querySelectorAll("[data-live-rotation-control], [data-live-columns-control]").forEach((control) => {
+      control.hidden = !!focusedKey;
+    });
+    if (unfocusButton) unfocusButton.hidden = !focusedKey;
+    // The large picture is at the top of the page, the selected tile may have been far
+    // below. Not animated: the page gets shorter in the same step, which cancels the animation.
+    if (focusedKey) window.scrollTo({ top: 0, behavior: "instant" });
+    const { pathname, search } = window.location;
+    window.history.replaceState(null, "", pathname + search + (focusedKey ? `#${focusedKey}` : ""));
+    applyRotation();
+    layoutChanged();
+    if (!latestItems.size) return;
+    renderItems([...latestItems.values()]);
+    refresh().catch(() => {}).finally(schedulePolling);
   };
 
   cards.forEach((card) => {
     const key = card.dataset.liveKey;
-    const shell = card.querySelector("[data-live-expand]");
-    shell?.addEventListener("click", (event) => {
-      if (event.target.closest(".tbc-player-bar, .tbc-ptz, button, input, a")) return;
-      openSolo(key);
+    card.querySelector("[data-live-expand]")?.addEventListener("click", (event) => {
+      if (key === focusedKey || event.target.closest(".tbc-player-bar, .tbc-ptz, button, input, a")) return;
+      setFocus(key);
+    });
+    card.querySelector("[data-live-focus]")?.addEventListener("click", () => {
+      setFocus(key === focusedKey ? null : key);
     });
     card.querySelectorAll("[data-live-transport-btn]").forEach((button) => {
       button.addEventListener("click", (event) => {
         event.stopPropagation();
         setPreferredTransport(key, button.dataset.liveTransportBtn);
         const item = latestItems.get(key);
-        const player = card.querySelector("[data-live-player]");
-        if (item && player && item.status === "running") {
-          ensureVideo(player, item);
-        }
-        if (item) updateTransportSwitch(card, item);
+        if (item) renderItem(item);
       });
     });
   });
 
-  soloCloseButton?.addEventListener("click", closeSolo);
-  soloOverlay?.addEventListener("click", (event) => {
-    if (event.target === soloOverlay) closeSolo();
-  });
+  unfocusButton?.addEventListener("click", () => setFocus(null));
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && soloOverlay && !soloOverlay.hidden) closeSolo();
+    // While the browser is in fullscreen it handles Escape itself.
+    if (event.key !== "Escape" || document.fullscreenElement || document.querySelector("dialog[open]")) return;
+    if (focusedKey) setFocus(null);
+    else if (document.body.classList.contains("live-kiosk")) setKiosk(false);
   });
 
   // --- Admin: drag-to-resize card corner ------------------------------------
@@ -425,9 +552,8 @@
   const RESIZE_ROW_STEP_PX = 90;
 
   document.querySelectorAll("[data-live-resize-handle]").forEach((handle) => {
-    const key = handle.dataset.liveKey;
-    const card = byKey.get(key);
-    if (!card) return;
+    const card = handle.closest("[data-live-card]");
+    const key = card.dataset.liveKey;
 
     const saveSpan = async (columnSpan, rowSpan) => {
       try {
@@ -450,8 +576,8 @@
       event.preventDefault();
       const startX = event.clientX;
       const startY = event.clientY;
-      const startColumnSpan = Number(handle.dataset.columnSpan || 1);
-      const startRowSpan = Number(handle.dataset.rowSpan || 1);
+      const startColumnSpan = Number(card.dataset.columnSpan || 1);
+      const startRowSpan = Number(card.dataset.rowSpan || 1);
       let columnSpan = startColumnSpan;
       let rowSpan = startRowSpan;
       card.classList.add("is-resizing");
@@ -461,16 +587,16 @@
         const deltaY = moveEvent.clientY - startY;
         columnSpan = Math.max(1, Math.min(4, startColumnSpan + Math.round(deltaX / RESIZE_COLUMN_STEP_PX)));
         rowSpan = Math.max(1, Math.min(4, startRowSpan + Math.round(deltaY / RESIZE_ROW_STEP_PX)));
-        card.style.gridColumn = `span ${columnSpan}`;
-        card.style.gridRow = `span ${rowSpan}`;
+        applySpan(card, columnSpan, rowSpan);
       };
 
       const onUp = () => {
         document.removeEventListener("pointermove", onMove);
         document.removeEventListener("pointerup", onUp);
         card.classList.remove("is-resizing");
-        handle.dataset.columnSpan = String(columnSpan);
-        handle.dataset.rowSpan = String(rowSpan);
+        card.dataset.columnSpan = String(columnSpan);
+        card.dataset.rowSpan = String(rowSpan);
+        layoutChanged();
         if (columnSpan !== startColumnSpan || rowSpan !== startRowSpan) {
           saveSpan(columnSpan, rowSpan);
         }
@@ -489,9 +615,8 @@
     ordered.forEach((card, index) => {
       card.dataset.sortOrder = String(index);
       const key = card.dataset.liveKey;
-      const resizeHandle = card.querySelector("[data-live-resize-handle]");
-      const columnSpan = Number(resizeHandle?.dataset.columnSpan || 1);
-      const rowSpan = Number(resizeHandle?.dataset.rowSpan || 1);
+      const columnSpan = Number(card.dataset.columnSpan || 1);
+      const rowSpan = Number(card.dataset.rowSpan || 1);
       fetchJson("/api/live/layout/item", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
@@ -553,10 +678,11 @@
 
   const applyRotation = () => {
     window.clearInterval(rotationTimer);
-    const columns = Number(grid?.dataset.liveColumns || 3);
-    const seconds = Number(grid?.dataset.rotationSeconds || 15);
+    const seconds = Number(grid.dataset.rotationSeconds || 15);
     const pageSize = Math.max(1, columns * columns);
-    const enabled = !!rotationToggle?.checked;
+    const enabled = !!rotationToggle?.checked && !focusedKey;
+    // Tiles can have been dragged into another order since the page loaded.
+    const ordered = [...grid.querySelectorAll("[data-live-card]")];
     if (!enabled || cards.length <= pageSize) {
       cards.forEach((card) => {
         card.hidden = false;
@@ -565,7 +691,7 @@
     }
     const pageCount = Math.ceil(cards.length / pageSize);
     const showPage = (page) => {
-      cards.forEach((card, index) => {
+      ordered.forEach((card, index) => {
         card.hidden = Math.floor(index / pageSize) !== page;
       });
     };
@@ -578,7 +704,9 @@
   };
 
   rotationToggle?.addEventListener("change", applyRotation);
-  applyRotation();
+  applyColumns();
+  grid.style.setProperty("--live-others", Math.max(1, cards.length - 1));
+  if (byKey.has(window.location.hash.slice(1))) setFocus(window.location.hash.slice(1));
 
   refreshButton?.addEventListener("click", () => {
     refresh().catch((error) => {

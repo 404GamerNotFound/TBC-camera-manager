@@ -6,6 +6,8 @@ despite looking circular.
 """
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 
@@ -104,7 +106,8 @@ async def create_backup_route(request: Request):
     if guard:
         return guard
     try:
-        saved_backup = backup.create_backup_file(
+        saved_backup = await asyncio.to_thread(
+            backup.create_backup_file,
             SETTINGS.database_path,
             SETTINGS.secret_key,
             SETTINGS.backups_path,

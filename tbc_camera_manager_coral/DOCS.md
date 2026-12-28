@@ -4,7 +4,7 @@ This is the Coral Edge TPU-accelerated variant of the TBC Camera Manager app.
 It is identical to the standard **TBC Camera Manager** app in every way except
 the local AI detection backend: this image additionally bundles
 `ai-edge-litert` (Google's maintained successor to `tflite-runtime`) and
-Google's `libedgetpu1-std` runtime, so the **Coral (Edge TPU)** option under a
+Google's Edge TPU runtime (standard clock speed), so the **Coral (Edge TPU)** option under a
 camera's AI detection backend actually works instead of reporting itself
 unavailable.
 

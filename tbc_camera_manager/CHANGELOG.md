@@ -1,6 +1,109 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 - "Home Assistant integration"
+- API: everything the Home Assistant integration needs is now available under `/api/v1`: an overview
+  of all cameras in one request, an event feed that reports detections, recordings, and recognized
+  faces and plates immediately, camera controls and PTZ, manual recording, recording locks, automation
+  rules, audio detection, and streams of single NVR channels and Birdseye. See `docs/api.md`.
+- MQTT: the names of the PTZ buttons are now English.
+
+## 0.13.4 - "New README"
+- Rewrote the README for the current feature set, with new screenshots of the redesigned interface in
+  the light and dark theme and on phones. The application itself is unchanged.
+
+## 0.13.3 - "Faster SD card view"
+- Fixed SD-card recordings staying invisible on the activity page while a single camera was slow or
+  unreachable. Each camera's clips now appear as soon as it answers, and the page shows the progress
+  and which cameras could not be read, with the reason.
+- UI: the activity page and the timeline show an animation while SD cards are being read.
+- SD cards of cameras on the same recorder are read one after another, and a camera that does not
+  answer is given up on after 60 seconds.
+
+## 0.13.2 - "SD card playback"
+- Fixed SD-card clips not being playable on the timeline when TBC had its own recording of the same
+  moment. Clicking the strip below the track now plays the clip from the SD card.
+- The timeline now shows whether the SD card is being read, is empty, or why reading it failed.
+  Switching the SD card off and on tries again.
+
+## 0.13.1 - "Security updates"
+- Security: updated Pillow to 13 and the bundled pip to 26.3.1, which fix several known
+  vulnerabilities in image decoding and in packages pip brings along.
+- Fixed the Coral image no longer building because Google shut down its package repository. The same
+  Edge TPU runtime now comes from Google's release archive, pinned by checksum.
+
+## 0.13.0 - "Timeline, live wall & privacy"
+- UI: rebuilt timeline with a fixed playhead: drag to scrub, scroll or pinch to zoom from 24 hours to
+  5 minutes, hover for a preview image, jump between events, and change the playback speed. Playback
+  continues across recordings, and switching the camera keeps the selected moment.
+- UI: events are grouped into people, vehicles, animals, motion and other, with one color and icon
+  each, and can be filtered on the timeline and the activity page. Selecting an event on the activity
+  page now opens the timeline at exactly that moment.
+- UI: rebuilt live wall with edge-to-edge 16:9 tiles. Selecting a camera enlarges it next to a strip
+  of the others while all streams keep playing; the enlarged camera stays in the address, so it
+  survives a reload and can be bookmarked. Each viewer can choose 2, 3 or 4 columns for their
+  browser. Camera movement controls and the player bar now appear on the enlarged camera only.
+- Performance: live streams (HLS) and Birdseye now stop about 90 seconds after the last viewer left
+  instead of running until the app restarts. They start again on their own when someone opens the
+  page, returns to a hidden tab, or a player requests the stream.
+- Security: stream addresses of cameras and channels, which usually contain the camera password, are
+  now encrypted in the database like the passwords themselves. Existing entries are converted on the
+  first start. Older versions cannot read them: back up the database before updating if you may want
+  to go back.
+- Security: updated the MCP SDK to 1.30, which fixes CVE-2026-115563.
+- Performance: small live tiles use the camera's low-resolution stream when it has one; the enlarged
+  camera and very large tiles switch to the full-quality stream without a gap. The low-resolution
+  stream is detected through ONVIF at the next camera check, or entered in the camera's connection
+  settings. Recordings, detection and snapshots keep using the main stream.
+- Performance: the live page opens immediately with each camera's last preview image instead of
+  waiting up to 5 seconds for the streams. A live wall in a hidden tab ends its streams after 30
+  seconds, and detection boxes for all tiles are fetched with one request instead of one per camera.
+- Fixed a live player staying frozen after its stream restarted, and a stream that is still
+  connecting being started over when the page is reloaded.
+- UI: every live tile links to the timeline of its camera. Full screen also works in browsers that
+  cannot put a whole page into full screen, such as on iPhones, by hiding the app's own bars.
+- Fixed detection boxes being drawn in the wrong place on live tiles that crop the picture.
+- UI: new look for both built-in themes (neutral surfaces, blue accent, calmer typography) and an icon
+  bar for Cameras, Live, Timeline, Activity and Clips on desktop. Imported themes keep their colors.
+- Fixed hour labels on the activity page and in synchronized playback being far too coarse on wide
+  screens and unreadably dense on phones.
+- UI: every destructive action (deleting clips, cameras, users, storage groups, restoring a backup,
+  ...) now asks for confirmation and names what is affected.
+- UI: the status tiles on the camera overview filter the list, a search field finds cameras by name,
+  address or model, and clicking a preview image opens the camera. The selection is kept in the URL.
+- UI: the clip browser has quick filters (all / today / last 7 days), a reset link, readable event
+  names and a compact delete button; on phones the filter form is collapsed so clips come first.
+- UI: several clips can be selected at once (Shift+click for a range) to download them as one ZIP
+  file, lock, unlock, or delete them. Locked clips are never deleted, and filters stay in place.
+- UI: phones get a bottom navigation bar for Cameras, Live, Activity and Clips.
+- Fixed the clip filter's "To" date (web, API and semantic search) excluding that whole day.
+- Fixed the dashboard auto-refresh stopping for good once a refresh fell into a hidden tab.
+- Fixed the unreadable brand name and menu icon in dark themes and the floating "Log" button
+  covering content on small screens (the footer keeps its Debug Log button).
+- Performance: the storage explorer and retention cleanup no longer load the whole recording
+  archive once per storage target (usage is summed in SQL, full rows are only read for clips that
+  are actually due), and new indexes speed up the clip browser and its filters. S3/WebDAV access,
+  clip deletion, manual cleanup, manual backups, notification delivery and password checks now run
+  outside the web server's event loop, so one slow destination no longer stalls live view and the
+  API for everyone. JS, CSS and locale files are served gzip-compressed (roughly 70-85% smaller).
+- The background poll now checks up to four devices at once, so an unreachable camera no longer
+  delays the status of all cameras after it. Cameras sharing one host (e.g. an NVR) are still
+  queried one after another.
+- Added a per-camera detection heatmap (**AI detection** tab): counts detections into a coarse
+  32x18 grid per day/class (`app/tbc/database.py:camera_detection_heatmap_cells`, an upsert-a-
+  counter table like the crossing-line counts, not one row per raw detection) and composites it
+  as a translucent color overlay on the camera's cached dashboard snapshot
+  (`app/tbc/heatmap.py`, pure PIL/numpy, no new dependency), filterable by period (24h/7d/30d/all)
+  and detection class.
+- Added a per-camera health history chart (**Overview** tab): each ONVIF poll cycle now also
+  writes a `camera_health_samples` row (status plus, where the camera reports them, CPU load and
+  codec bitrate), pruned after 30 days. The chart buckets that history server-side into an
+  availability strip plus small inline-SVG sparklines, so a degrading stream is visible as a trend
+  before the camera goes fully offline rather than only after.
+- Added a **Site map**: an admin-uploaded floor plan or site photo (nav: Cameras -> Site map) with
+  draggable camera markers showing live probe status at a glance - a faster overview than the
+  camera list once an install has more than a handful of cameras. Marker positions are stored as
+  percentages of the image so they stay correct at any zoom/screen size; viewers only see markers
+  for cameras they already have access to.
 - Added a synchronized multi-camera playback timeline ("Playback" on the Birdseye page): scrubs
   recordings from Birdseye's selected cameras (up to 9) together on one shared timeline for a
   chosen day, reusing the same camera selection as the live mosaic but giving each camera its own

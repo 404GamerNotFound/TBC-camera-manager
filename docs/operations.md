@@ -131,7 +131,7 @@ Restore requirements:
 4. Media files, plugin packages, downloaded models, and theme assets are not all contained in the
    database archive and need separate persistence or backup when required.
 
-Losing `TBC_SECRET_KEY` makes encrypted credentials and compatible backup restoration unusable.
+Losing or changing `TBC_SECRET_KEY` makes encrypted credentials, stream addresses, and compatible backup restoration unusable.
 Store it in a password manager or deployment secret store.
 
 ## Audit log

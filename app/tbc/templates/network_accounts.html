@@ -108,7 +108,7 @@
       <form method="post" action="{{ ingress_prefix }}/network-accounts/{{ account.id }}/test">
         <button class="secondary-button" type="submit" data-i18n="network_account.test_connection">Test connection</button>
       </form>
-      <form method="post" action="{{ ingress_prefix }}/network-accounts/{{ account.id }}/delete">
+      <form method="post" action="{{ ingress_prefix }}/network-accounts/{{ account.id }}/delete" data-confirm-item="{{ account.label }}">
         <button class="danger-button" type="submit" data-i18n="plugin.remove">Remove</button>
       </form>
     </div>

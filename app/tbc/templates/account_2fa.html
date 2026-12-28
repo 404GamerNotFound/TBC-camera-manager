@@ -30,7 +30,7 @@
     <span class="status-pill status-active" data-i18n="camera.active">active</span>
   </div>
   <p class="hint-text" data-i18n="twofactor.enabled_hint" data-i18n-params='{{ {"count": unused_recovery_codes} | tojson }}'>Signing in requires a code from your authenticator app. Unused recovery codes: {{ unused_recovery_codes }}.</p>
-  <form method="post" action="{{ ingress_prefix }}/account/2fa/disable">
+  <form method="post" action="{{ ingress_prefix }}/account/2fa/disable" data-confirm="off">
     <div class="form-grid">
       <label>
         <span data-i18n="twofactor.confirm_password">Confirm with your password</span>

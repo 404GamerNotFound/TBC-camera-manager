@@ -21,27 +21,24 @@
   const lanesEl = root.querySelector("[data-activity-lanes]");
   const countEl = root.querySelector("[data-activity-count]");
   const emptyHintEl = root.querySelector("[data-activity-empty]");
+  const sdStatusEl = root.querySelector("[data-activity-sd-status]");
   const toggleSdCard = root.querySelector('[data-activity-toggle="sdcard"]');
 
   const sdState = {};
+  const { kindOf, eventLabel, filterChips, createPreview } = window.TBCEvents;
+  const preview = createPreview();
+  const chips = filterChips(
+    root.querySelector("[data-activity-filters]"),
+    (kind) => cameras.reduce((sum, camera) => sum + (camera.events || []).filter((item) => kindOf(item.detection_key) === kind).length, 0),
+    () => renderLanes()
+  );
 
   const DAY_SECONDS = 24 * 60 * 60;
   const dayStart = day ? new Date(`${day}T00:00:00`) : new Date();
-  const NICE_INTERVALS = [4 * 3600, 2 * 3600, 3600, 1800, 900, 600, 300, 120, 60, 30, 15, 10, 5];
+  const NICE_INTERVALS = [1800, 3600, 2 * 3600, 3 * 3600, 4 * 3600, 6 * 3600];
 
   const secondsOfDay = (isoString) => (new Date(isoString).getTime() - dayStart.getTime()) / 1000;
   const percent = (seconds) => Math.min(100, Math.max(0, (seconds / DAY_SECONDS) * 100));
-
-  // Same hash as timeline.js's hue() - keeps a detection_key's color consistent
-  // between the single-camera timeline and this cross-camera overview.
-  const hue = (key) => {
-    let hash = 0;
-    const value = String(key || "");
-    for (let index = 0; index < value.length; index += 1) {
-      hash = (hash * 31 + value.charCodeAt(index)) % 360;
-    }
-    return hash;
-  };
 
   const formatClock = (secondsFromMidnight) => {
     const h = Math.floor(secondsFromMidnight / 3600) % 24;
@@ -54,7 +51,7 @@
     new Date(isoString).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
   function pickInterval(widthPx) {
-    const minPxBetweenLabels = 70;
+    const minPxBetweenLabels = 56;
     for (const interval of NICE_INTERVALS) {
       const px = (interval / DAY_SECONDS) * widthPx;
       if (px >= minPxBetweenLabels) return interval;
@@ -64,7 +61,7 @@
 
   function renderHours() {
     if (!hoursEl) return;
-    const widthPx = (scrollEl && scrollEl.clientWidth) || 760;
+    const widthPx = (hoursEl && hoursEl.clientWidth) || 760;
     hoursEl.innerHTML = "";
     if (gridEl) gridEl.innerHTML = "";
     const interval = pickInterval(widthPx);
@@ -91,7 +88,7 @@
   function updateCountAndHint(showSd) {
     let total = 0;
     cameras.forEach((camera) => {
-      total += (camera.events || []).length;
+      total += (camera.events || []).filter((item) => chips.matches(item.detection_key)).length;
       if (showSd && camera.sd_card_available) total += sdCardItemsFor(camera).length;
     });
     if (countEl) countEl.textContent = String(total);
@@ -104,16 +101,22 @@
     const showSd = toggleSdCard ? toggleSdCard.checked : false;
     cameras.forEach((camera) => {
       const lane = document.createElement("div");
-      lane.className = "timeline-lane";
+      lane.className = "nvr-lane";
       lane.dataset.cameraId = camera.id;
 
-      const label = document.createElement("span");
-      label.className = "timeline-lane-label";
+      const label = document.createElement("a");
+      label.className = "nvr-lane-name";
       label.textContent = camera.name;
-      lane.appendChild(label);
+      label.href = tbcUrl(`/timeline?camera_id=${camera.id}&day=${day}`);
+      const track = document.createElement("div");
+      track.className = "nvr-lane-track";
+      const isLoading = Boolean(showSd && sdState[camera.id]?.loading);
+      track.classList.toggle("is-loading", isLoading);
+      track.setAttribute("aria-busy", String(isLoading));
+      lane.append(label, track);
 
       const items = [
-        ...(camera.events || []),
+        ...(camera.events || []).filter((item) => chips.matches(item.detection_key)),
         ...(showSd && camera.sd_card_available ? sdCardItemsFor(camera) : []),
       ];
 
@@ -122,26 +125,38 @@
         const durationSeconds = Math.max((new Date(item.end) - new Date(item.start)) / 1000, item.duration || 0, 1);
         const isSd = item.source === "sdcard";
         const block = document.createElement("a");
-        block.className = `timeline-block ${isSd ? "timeline-block-sdcard" : "timeline-block-event"}`;
+        block.className = "nvr-lane-block";
+        block.dataset.kind = isSd ? "sdcard" : kindOf(item.detection_key);
         block.style.left = `${percent(startSeconds)}%`;
         block.style.width = `${percent(durationSeconds)}%`;
-        if (!isSd) block.style.setProperty("--marker-hue", hue(item.detection_key));
-        block.title = `${camera.name} · ${formatTime(item.start)}–${formatTime(item.end)}${item.label ? " · " + item.label : ""}${isSd ? ` · ${window.tbcI18n.t("base.sd_card")}` : ""}`;
-        block.href = `/timeline?camera_id=${camera.id}&day=${day}`;
-        lane.appendChild(block);
+        const text = `${isSd ? `${item.label} · ${window.tbcI18n.t("base.sd_card")}` : eventLabel(item)} · ${formatTime(item.start)}`;
+        block.setAttribute("aria-label", `${camera.name} · ${text}`);
+        // The time in the hash makes the timeline open at exactly this event.
+        block.href = tbcUrl(`/timeline?camera_id=${camera.id}&day=${day}#t=${Math.max(0, Math.floor(startSeconds))}`);
+        const show = () => {
+          const box = block.getBoundingClientRect();
+          preview.show(box.left + box.width / 2, box.top, text, item.snapshot_url);
+        };
+        block.addEventListener("mouseenter", show);
+        block.addEventListener("focus", show);
+        block.addEventListener("mouseleave", preview.hide);
+        block.addEventListener("blur", preview.hide);
+        track.appendChild(block);
       });
 
       lanesEl.appendChild(lane);
     });
 
     updateCountAndHint(showSd);
+    renderSdStatus(showSd);
   }
 
   async function loadSdCardForCamera(camera) {
     if (!camera.sd_card_available) return;
     let entry = sdState[camera.id];
-    if (entry && (entry.loaded || entry.loading)) return entry.promise;
-    entry = sdState[camera.id] = { loaded: false, loading: true, items: [], promise: null };
+    // A failed camera is asked again when the checkbox is switched off and on.
+    if (entry && !entry.error) return entry.promise;
+    entry = sdState[camera.id] = { loading: true, items: [], error: "", promise: null };
     entry.promise = (async () => {
       try {
         const params = new URLSearchParams({ camera_id: String(camera.id), date_from: day, date_to: day });
@@ -163,22 +178,45 @@
               source: "sdcard",
             }));
         } else {
-          console.error(`[activity] SD card fetch for camera ${camera.id} failed (${response.status}):`, payload.error || payload);
+          entry.error = payload.error || window.tbcI18n.t("sd_card.load_failed");
         }
       } catch (error) {
-        // network/camera error: leave this camera's SD lane empty rather than breaking the page
-        console.error(`[activity] SD card fetch for camera ${camera.id} threw:`, error);
+        entry.error = window.tbcI18n.t("sd_card.load_failed");
       } finally {
         entry.loading = false;
-        entry.loaded = true;
+        // Right away: an unreachable camera must not hold back the clips of the others.
+        renderLanes();
       }
     })();
     return entry.promise;
   }
 
-  async function loadAllSdCard() {
-    await Promise.all(cameras.filter((camera) => camera.sd_card_available).map(loadSdCardForCamera));
+  function loadAllSdCard() {
+    cameras.forEach(loadSdCardForCamera);
     renderLanes();
+  }
+
+  function renderSdStatus(showSd) {
+    if (!sdStatusEl) return;
+    const asked = showSd ? cameras.filter((camera) => sdState[camera.id]) : [];
+    const loading = asked.filter((camera) => sdState[camera.id].loading);
+    const lines = asked
+      .filter((camera) => sdState[camera.id].error)
+      .map((camera) => `${camera.name}: ${sdState[camera.id].error}`);
+    if (loading.length) {
+      const t = window.tbcI18n.t;
+      lines.unshift(`${t("sd_card.loading_sd_card_content")} (${asked.length - loading.length}/${asked.length})`);
+    } else if (asked.length && !lines.length && !asked.some((camera) => sdState[camera.id].items.length)) {
+      lines.push(window.tbcI18n.t("sd_card.no_sd_card_recordings_found"));
+    }
+    sdStatusEl.classList.toggle("is-loading", loading.length > 0);
+    sdStatusEl.replaceChildren(
+      ...lines.map((line) => {
+        const row = document.createElement("p");
+        row.textContent = line;
+        return row;
+      })
+    );
   }
 
   if (toggleSdCard) {
@@ -188,8 +226,16 @@
     });
   }
 
-  renderHours();
-  renderLanes();
+  const renderAll = () => {
+    chips.render();
+    renderHours();
+    renderLanes();
+  };
+  renderAll();
+  document.addEventListener("tbc:i18n-ready", renderAll);
+  document.querySelector("[data-activity-day]")?.addEventListener("change", (event) => {
+    if (event.target.value) event.target.form.requestSubmit();
+  });
   window.addEventListener("resize", renderHours);
   if (toggleSdCard && toggleSdCard.checked) loadAllSdCard();
 })();

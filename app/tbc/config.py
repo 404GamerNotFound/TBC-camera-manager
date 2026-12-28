@@ -15,6 +15,7 @@ class Settings:
     live_path: str = "/tmp/tbc-live"
     dashboard_snapshots_path: str = "/data/dashboard-snapshots"
     dashboard_snapshot_interval_seconds: int = 600
+    site_map_path: str = "/data/site-map"
     public_base_url: str = ""
     secret_key: str = "lokaler-dev-schluessel-bitte-aendern"
     poll_interval_seconds: int = 60
@@ -53,6 +54,7 @@ def load_settings() -> Settings:
             60,
             int(os.getenv("TBC_DASHBOARD_SNAPSHOT_INTERVAL_SECONDS", "600")),
         ),
+        site_map_path=os.getenv("TBC_SITE_MAP_PATH", "/data/site-map"),
         public_base_url=os.getenv("TBC_PUBLIC_BASE_URL", "").rstrip("/"),
         secret_key=os.getenv("TBC_SECRET_KEY", "lokaler-dev-schluessel-bitte-aendern"),
         poll_interval_seconds=max(15, int(os.getenv("TBC_POLL_INTERVAL_SECONDS", "60"))),

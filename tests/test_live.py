@@ -324,9 +324,63 @@ class LiveManagerRetryTests(unittest.TestCase):
             self.assertTrue(manager.should_retry("camera-1"))
 
 
+class IdleStreamTests(unittest.TestCase):
+    def _manager(self, temp_dir):
+        manager = LiveManager(temp_dir)
+        process = _FakeRunningProcess()
+        manager._processes["camera-1"] = process
+        return manager, process
+
+    def test_only_a_stream_nobody_uses_is_stopped_and_can_be_resumed_once(self):
+        with TemporaryDirectory() as temp_dir:
+            manager, process = self._manager(temp_dir)
+            manager._processes["camera-2"] = _FakeRunningProcess()
+            manager.touch("camera-2")
+            manager._last_used["camera-1"] = time.monotonic() - LiveManager.IDLE_SECONDS
+
+            self.assertEqual(manager.stop_idle(), ["camera-1"])
+            self.assertTrue(process.terminated)
+            self.assertEqual(manager.status("camera-1"), "stopped")
+            self.assertIn("camera-2", manager._processes)
+            self.assertTrue(manager.claim_resume("camera-1"))
+            self.assertFalse(manager.claim_resume("camera-1"))
+
+    def test_deliberately_stopped_stream_is_not_resumed(self):
+        with TemporaryDirectory() as temp_dir:
+            manager, _process = self._manager(temp_dir)
+            manager.stop("camera-1")
+            self.assertFalse(manager.claim_resume("camera-1"))
+
+    def test_starting_again_while_connecting_keeps_the_running_attempt(self):
+        with TemporaryDirectory() as temp_dir:
+            manager, process = self._manager(temp_dir)
+            with patch("app.tbc.live.shutil.which", return_value="/usr/bin/ffmpeg"), patch.object(
+                manager, "_launch"
+            ) as launch:
+                manager._last_start_attempt["camera-1"] = time.monotonic()
+                manager.start("camera-1", "rtsp://cam/1")
+                launch.assert_not_called()
+
+                manager._last_start_attempt["camera-1"] -= LiveManager.RETRY_COOLDOWN_SECONDS
+                manager.start("camera-1", "rtsp://cam/1")
+                launch.assert_called_once()
+
+    def test_stop_all_ends_every_process(self):
+        with TemporaryDirectory() as temp_dir:
+            manager, process = self._manager(temp_dir)
+            manager.stop_all()
+            self.assertTrue(process.terminated)
+            self.assertEqual(manager._processes, {})
+
+
 class _FakeRunningProcess:
+    terminated = False
+
     def poll(self):
         return None
+
+    def terminate(self):
+        self.terminated = True
 
 
 class _FakeFfmpegProcess:

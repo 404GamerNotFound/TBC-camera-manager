@@ -58,6 +58,34 @@ def _birdseye_sources(camera_ids: list[int]) -> list[str]:
     return sources[:MAX_BIRDSEYE_CAMERAS]
 
 
+def _start_birdseye(settings: dict[str, Any], camera_ids: list[int], sources: list[str]) -> None:
+    columns = settings["columns"]
+    tile_width = BIRDSEYE_CANVAS_WIDTH // columns
+    LIVE_MANAGER.start_composite(
+        "birdseye",
+        sources,
+        columns=columns,
+        tile_width=tile_width,
+        tile_height=round(tile_width * 9 / 16),
+        fps=settings["fps"],
+        signature=str((tuple(sorted(camera_ids)), columns, settings["fps"])),
+    )
+
+
+async def _resume_birdseye() -> None:
+    """Restarts the mosaic for a player after it was stopped for lack of viewers."""
+    settings = database.get_birdseye_settings(SETTINGS.database_path)
+    camera_ids = database.get_birdseye_camera_ids(SETTINGS.database_path)
+    sources = _birdseye_sources(camera_ids)
+    if not settings["enabled"] or not sources:
+        return
+    try:
+        await asyncio.to_thread(_start_birdseye, settings, camera_ids, sources)
+        await asyncio.to_thread(LIVE_MANAGER.wait_until_ready, "birdseye", 8)
+    except RuntimeError as exc:
+        LIVE_MANAGER.note("birdseye", str(exc))
+
+
 @router.get("/birdseye", response_class=HTMLResponse)
 async def birdseye_view(request: Request):
     guard = _require_login(request)
@@ -73,20 +101,8 @@ async def birdseye_view(request: Request):
     is_active = settings["enabled"] and bool(sources)
     no_usable_cameras = settings["enabled"] and not sources
     if is_active:
-        columns = settings["columns"]
-        tile_width = BIRDSEYE_CANVAS_WIDTH // columns
-        tile_height = round(tile_width * 9 / 16)
-        signature = str((tuple(sorted(camera_ids)), columns, settings["fps"]))
         try:
-            LIVE_MANAGER.start_composite(
-                "birdseye",
-                sources,
-                columns=columns,
-                tile_width=tile_width,
-                tile_height=tile_height,
-                fps=settings["fps"],
-                signature=signature,
-            )
+            await asyncio.to_thread(_start_birdseye, settings, camera_ids, sources)
             await asyncio.to_thread(LIVE_MANAGER.wait_until_ready, "birdseye", 5)
         except RuntimeError as exc:
             message = str(exc)
@@ -213,6 +229,9 @@ async def birdseye_playlist(request: Request):
     guard = _require_login(request)
     if guard:
         return guard
+    LIVE_MANAGER.touch("birdseye")
+    if LIVE_MANAGER.claim_resume("birdseye"):
+        await _resume_birdseye()
     path = LIVE_MANAGER.playlist_path("birdseye")
     if not path.exists():
         return JSONResponse({"error": "not ready"}, status_code=status.HTTP_404_NOT_FOUND)
@@ -226,6 +245,7 @@ async def birdseye_segment(request: Request, segment: str):
         return guard
     if not segment.endswith(".ts") or segment.startswith("."):
         return JSONResponse({"error": "invalid segment"}, status_code=status.HTTP_404_NOT_FOUND)
+    LIVE_MANAGER.touch("birdseye")
     path = LIVE_MANAGER.segment_path("birdseye", segment)
     if not path.exists():
         return JSONResponse({"error": "not found"}, status_code=status.HTTP_404_NOT_FOUND)

@@ -49,7 +49,7 @@
           <td>{{ row.clip_count }}</td>
           <td>{{ row.size_bytes // (1024 * 1024) }} MB</td>
           <td class="table-action-cell">
-            <form method="post" action="{{ ingress_prefix }}/storage/explorer/groups/delete">
+            <form method="post" action="{{ ingress_prefix }}/storage/explorer/groups/delete" data-confirm-item="{{ row.camera_name ~ ' · ' ~ row.detection_key ~ ' (' ~ row.clip_count ~ ')' }}">
               <input type="hidden" name="camera_id" value="{{ row.camera_id }}">
               <input type="hidden" name="detection_key" value="{{ row.detection_key }}">
               <input type="hidden" name="storage_id" value="{{ row.storage_id if row.storage_id is not none else '' }}">

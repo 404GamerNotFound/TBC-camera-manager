@@ -22,6 +22,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import __version__, backup, database, mqtt
 from .ingress import IngressPathMiddleware
+from .asset_compression import AssetCompressionMiddleware
 from .api_common import (
     api_auth_error,
 )
@@ -37,6 +38,7 @@ from .camera_modules.packages import (
 )
 from .camera_modules.detections import DetectionDefinition
 from .camera_modules.registry import UnknownCameraModuleError
+from .change_feed import CHANGE_FEED
 from .channels import apply_channel_enabled_filter
 from .cloud_modules import (
     CloudConnectionError,
@@ -80,10 +82,12 @@ from .detection.recognition import (
 )
 from .detection.backend import Detection
 from .detection.supervisor import detection_supervisor
+from .detection.zones import box_centroid
+from .heatmap import centroid_to_cell
 from .health import run_health_checks
 from .go2rtc import Go2rtcManager
 from .homekit import MAX_HOMEKIT_CAMERAS, HomeKitManager
-from .live import LiveManager, redact_rtsp_credentials, stream_uri_for
+from .live import SUBSTREAM_SUFFIX, LiveManager, redact_rtsp_credentials, stream_uri_for, substream_uri_for
 from .maintenance import apply_cleanup
 from .mcp_server import build_mcp_app
 from .plugin_sources import (
@@ -223,6 +227,7 @@ app.add_middleware(
 # emitted, and so it sets scope["root_path"]/state before SessionMiddleware
 # or any route runs.
 app.add_middleware(IngressPathMiddleware)
+app.add_middleware(AssetCompressionMiddleware)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 
@@ -310,11 +315,19 @@ SNAPSHOT_MANAGER = DashboardSnapshotManager(
     SETTINGS.dashboard_snapshots_path,
     interval_seconds=SETTINGS.dashboard_snapshot_interval_seconds,
 )
+# Previews of single NVR channels for API clients; the dashboard only shows the device.
+CHANNEL_SNAPSHOT_MANAGER = DashboardSnapshotManager(
+    str(Path(SETTINGS.dashboard_snapshots_path) / "channels"),
+    interval_seconds=SETTINGS.dashboard_snapshot_interval_seconds,
+)
 SNAPSHOT_SEMAPHORE = asyncio.Semaphore(2)
 # Without this, opening /live with a large fleet spawns one ffmpeg process per
 # camera all at once (CPU/network spike); this caps how many stream starts run
 # concurrently, mirroring SNAPSHOT_SEMAPHORE above.
 LIVE_START_SEMAPHORE = asyncio.Semaphore(4)
+# How many devices the background poll probes at once, so an unreachable camera
+# running into its timeout doesn't hold up the status of every camera after it.
+POLL_MAX_CONCURRENT_DEVICES = 4
 CONTROL_STATE_CACHE: dict[int, dict[str, Any]] = {}
 # Tracks (camera_id, channel) probes currently in flight and, after a failed
 # attempt, the earliest time a new one may start. Without this, every page that
@@ -438,12 +451,25 @@ def _audio_detection_backend_factory(settings: dict[str, Any]):
     )
 
 
+def _record_heatmap_points(camera_id: int, detections: list[Detection]) -> None:
+    if not detections:
+        return
+    cells = []
+    for detection in detections:
+        cx, cy = box_centroid(detection.box)
+        cell_x, cell_y = centroid_to_cell(cx, cy)
+        cells.append((detection.detection_key, cell_x, cell_y))
+    day = date.today().isoformat()
+    database.increment_heatmap_cells(SETTINGS.database_path, camera_id, day, cells)
+
+
 def _process_frame_detections(camera_id: int, frame: Any, detections: list[Detection]) -> None:
     """Fired once per processed frame that has at least one filtered detection (see
     detection.supervisor._run_worker_once). Fans out qualifying person/vehicle detections to
     face/plate recognition in "live" mode - fire-and-forget via asyncio.create_task so a slow
     first-time model download or a slow inference pass never stalls that camera's detection loop.
     """
+    _record_heatmap_points(camera_id, detections)
     relevant = [
         detection
         for detection in detections
@@ -558,6 +584,7 @@ async def _lifespan(_app: FastAPI):
     asyncio.create_task(_camera_event_supervisor())
     asyncio.create_task(_health_loop())
     asyncio.create_task(_cleanup_loop())
+    asyncio.create_task(_live_idle_loop())
     asyncio.create_task(_backup_schedule_loop())
     asyncio.create_task(_snapshot_loop())
     asyncio.create_task(_continuous_recording_loop())
@@ -603,6 +630,7 @@ async def _lifespan(_app: FastAPI):
     yield
 
     await MCP_SESSION_MANAGER_CM.__aexit__(None, None, None)
+    await asyncio.to_thread(LIVE_MANAGER.stop_all)
     await asyncio.to_thread(GO2RTC_MANAGER.stop)
     await asyncio.to_thread(HOMEKIT_MANAGER.stop)
 
@@ -898,7 +926,16 @@ async def _refresh_camera(camera_id: int):
         firmware=snapshot.firmware,
         serial=snapshot.serial,
         stream_uri=snapshot.stream_uri,
+        substream_uri=getattr(snapshot, "substream_uri", None),
         metrics=snapshot.metrics,
+    )
+    database.insert_camera_health_sample(
+        SETTINGS.database_path,
+        camera_id,
+        status=snapshot.status,
+        cpu_percent=snapshot.metrics.get("cpu_used"),
+        codec_rate=snapshot.metrics.get("codec_rate"),
+        net_throughput=snapshot.metrics.get("net_throughput"),
     )
     if camera_module.supports(CameraCapability.CHANNELS) and snapshot.channels:
         database.upsert_camera_channels(SETTINGS.database_path, camera_id, snapshot.channels)
@@ -912,6 +949,7 @@ def _process_detection_states(camera_id: int, detections: list[dict[str, Any]], 
     channels = database.list_camera_channels(SETTINGS.database_path, camera_id)
     detections = apply_channel_enabled_filter(detections, channels)
     database.replace_detections(SETTINGS.database_path, camera_id, detections)
+    CHANGE_FEED.update_detections(camera_id, detections)
     camera = database.get_camera(SETTINGS.database_path, camera_id)
     if camera is None:
         return
@@ -1422,7 +1460,7 @@ async def _resolve_api_stream_uri(camera_id: int) -> tuple[dict[str, Any] | None
     return camera, uri
 
 
-def _rewrite_playlist_with_auth(playlist_text: str, *, base_url: str, camera_id: int, api_key_value: str | None) -> str:
+def _rewrite_playlist_with_auth(playlist_text: str, *, stream_base_url: str, api_key_value: str | None) -> str:
     # ffmpeg's HLS muxer writes bare segment filenames (e.g. "segment000.ts"),
     # relative to the playlist's own URL. A player resolving that relative
     # reference does NOT carry the playlist URL's own query string forward
@@ -1438,24 +1476,44 @@ def _rewrite_playlist_with_auth(playlist_text: str, *, base_url: str, camera_id:
         stripped = line.strip()
         if stripped and not stripped.startswith("#"):
             rewritten_lines.append(
-                f"{base_url}/api/v1/cameras/{camera_id}/stream/{stripped}?api_key={api_key_value}"
+                f"{stream_base_url}/{stripped}?api_key={api_key_value}"
             )
         else:
             rewritten_lines.append(line)
     return "\n".join(rewritten_lines) + "\n"
 
 
+async def _poll_cameras(cameras: list[dict[str, Any]]) -> None:
+    """Refresh all enabled cameras, several devices at a time.
+
+    Cameras sharing a host (e.g. channels of one NVR added individually) are still
+    probed one after another - most devices only accept one ONVIF/vendor-API session
+    at a time. Cameras without a host are grouped by module for the same reason.
+    """
+    devices: dict[str, list[int]] = {}
+    for camera in cameras:
+        if int(camera.get("enabled") or 0) != 1:
+            continue
+        host = str(camera.get("host") or "").strip().lower()
+        devices.setdefault(host or f"module:{camera.get('module_key')}", []).append(int(camera["id"]))
+    semaphore = asyncio.Semaphore(POLL_MAX_CONCURRENT_DEVICES)
+
+    async def refresh_device(camera_ids: list[int]) -> None:
+        async with semaphore:
+            for camera_id in camera_ids:
+                try:
+                    await _refresh_camera(camera_id)
+                except Exception:
+                    LOGGER.exception("Background refresh failed for camera %s", camera_id)
+
+    await asyncio.gather(*(refresh_device(camera_ids) for camera_ids in devices.values()))
+
+
 async def _poll_loop() -> None:
     await asyncio.sleep(5)
     while True:
         try:
-            for camera in database.list_cameras(SETTINGS.database_path):
-                if int(camera.get("enabled") or 0) != 1:
-                    continue
-                try:
-                    await _refresh_camera(int(camera["id"]))
-                except Exception:
-                    LOGGER.exception("Background refresh failed for camera %s", camera.get("id"))
+            await _poll_cameras(database.list_cameras(SETTINGS.database_path))
             for account in database.list_network_accounts(SETTINGS.database_path):
                 if int(account.get("enabled") or 0) != 1:
                     continue
@@ -1644,11 +1702,22 @@ async def _health_loop() -> None:
             if new_events:
                 last_health_event_id = max(int(event["id"]) for event in new_events)
                 if not first_run:
-                    _notify_health_events(new_events)
+                    await asyncio.to_thread(_notify_health_events, new_events)
             first_run = False
         except Exception:
             LOGGER.exception("Health checks failed")
         await asyncio.sleep(300)
+
+
+async def _live_idle_loop() -> None:
+    while True:
+        await asyncio.sleep(15)
+        try:
+            stopped = await asyncio.to_thread(LIVE_MANAGER.stop_idle)
+            if stopped:
+                LOGGER.info("Stopped live streams nobody is watching: %s", ", ".join(stopped))
+        except Exception:
+            LOGGER.exception("Checking for unused live streams failed")
 
 
 async def _cleanup_loop() -> None:
@@ -1657,7 +1726,8 @@ async def _cleanup_loop() -> None:
         try:
             deleted = await asyncio.to_thread(apply_cleanup, SETTINGS.database_path)
             if deleted:
-                notify_event(
+                await asyncio.to_thread(
+                    notify_event,
                     SETTINGS.database_path,
                     event_type="cleanup_finished",
                     title="TBC: Cleanup",
@@ -1666,6 +1736,11 @@ async def _cleanup_loop() -> None:
                 )
         except Exception:
             LOGGER.exception("Retention cleanup failed")
+        try:
+            await asyncio.to_thread(database.prune_camera_health_samples, SETTINGS.database_path)
+            await asyncio.to_thread(database.prune_detection_heatmap, SETTINGS.database_path)
+        except Exception:
+            LOGGER.exception("Health/heatmap history cleanup failed")
         await asyncio.sleep(3600)
 
 
@@ -1878,6 +1953,7 @@ def _timeline_payload(request: Request, rows: Any) -> list[dict[str, Any]]:
 
 
 def _require_live_key_access(request: Request, live_key: str):
+    live_key = live_key.removesuffix(SUBSTREAM_SUFFIX)
     if live_key.startswith("camera-"):
         try:
             camera_id = int(live_key.split("-", 1)[1])
@@ -1945,6 +2021,8 @@ def _live_items_for_user(user: dict[str, Any]) -> list[dict[str, Any]]:
                     "control_channel": 0,
                     "ptz_supported": _control_ptz_supported(camera, camera_id, channel=0),
                     "stream_uri": stream_uri_for(camera),
+                    "substream_uri": substream_uri_for(camera),
+                    "camera_preview": True,
                 }
             )
             continue
@@ -1968,6 +2046,9 @@ def _live_items_for_user(user: dict[str, Any]) -> list[dict[str, Any]]:
                     "control_channel": channel_index,
                     "ptz_supported": _control_ptz_supported(camera, camera_id, channel=channel_index),
                     "stream_uri": stream_uri_for(camera, channel),
+                    "substream_uri": substream_uri_for(camera, channel, only_channel=single_channel),
+                    # Preview images exist per camera, so they only match a single channel.
+                    "camera_preview": single_channel,
                 }
             )
     layout = database.get_live_layout(SETTINGS.database_path)
@@ -1983,33 +2064,86 @@ def _live_items_for_user(user: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _live_item_for_key(user: dict[str, Any], live_key: str) -> dict[str, Any] | None:
+    live_key = live_key.removesuffix(SUBSTREAM_SUFFIX)
     for item in _live_items_for_user(user):
         if item["key"] == live_key:
             return item
     return None
 
 
-async def _start_live_items_limited(items: list[dict[str, Any]]) -> None:
-    """Start several live items at once, capped by LIVE_START_SEMAPHORE so a
+async def _start_live_items_limited(streams: list[tuple[dict[str, Any], str]]) -> None:
+    """Start several live streams (item and stream key) at once, capped by LIVE_START_SEMAPHORE so a
     large fleet doesn't spawn one ffmpeg process per camera in a single burst.
     """
-    async def _start_one(item: dict[str, Any]) -> None:
+    async def _start_one(item: dict[str, Any], live_key: str) -> None:
         async with LIVE_START_SEMAPHORE:
-            await asyncio.to_thread(_start_live_item, item)
+            await asyncio.to_thread(_start_live_item, item, live_key)
 
-    await asyncio.gather(*(_start_one(item) for item in items))
+    await asyncio.gather(*(_start_one(item, live_key) for item, live_key in streams))
 
 
-def _start_live_item(item: dict[str, Any]) -> None:
-    stream_uri = item.get("stream_uri")
+# Cameras whose low-resolution stream failed: their tiles use the main stream until
+# the given time (monotonic), then the small stream gets another chance.
+SUBSTREAM_RETRY_SECONDS = 600
+_SUBSTREAM_PAUSED_UNTIL: dict[str, float] = {}
+
+
+def _live_tile_key(item: dict[str, Any]) -> str:
+    """The stream a small tile shows: the low-resolution one if the camera has it."""
+    live_key = str(item["key"])
+    if item.get("substream_uri") and _monotonic() >= _SUBSTREAM_PAUSED_UNTIL.get(live_key, 0):
+        return live_key + SUBSTREAM_SUFFIX
+    return live_key
+
+
+def _live_stream_uri(item: dict[str, Any], live_key: str) -> str | None:
+    return item.get("substream_uri" if live_key.endswith(SUBSTREAM_SUFFIX) else "stream_uri")
+
+
+def _start_live_item(item: dict[str, Any], live_key: str) -> None:
+    stream_uri = _live_stream_uri(item, live_key)
     if not stream_uri:
-        LIVE_MANAGER.note(str(item["key"]), "No stream is known for live view")
+        LIVE_MANAGER.note(live_key, "No stream is known for live view")
         return
     try:
-        LIVE_MANAGER.start(str(item["key"]), str(stream_uri))
+        LIVE_MANAGER.start(live_key, str(stream_uri))
     except Exception as exc:
-        LOGGER.exception("Live stream %s could not be started", item["key"])
-        LIVE_MANAGER.note(str(item["key"]), f"Live stream could not be started: {exc}")
+        LOGGER.exception("Live stream %s could not be started", live_key)
+        LIVE_MANAGER.note(live_key, f"Live stream could not be started: {exc}")
+
+
+async def _keep_live_items_running(items: list[dict[str, Any]], large: set[str]) -> None:
+    """Called while someone watches the live wall. `large` are the keys of the items
+    shown so big that they need the main stream instead of the low-resolution one."""
+    due: list[tuple[dict[str, Any], str]] = []
+    for item in items:
+        if not item.get("stream_uri"):
+            continue
+        live_key = str(item["key"])
+        tile_key = _live_tile_key(item)
+        if tile_key != live_key and live_key in large:
+            LIVE_MANAGER.touch(live_key)
+            status = LIVE_MANAGER.status(live_key)
+            if status == "running":
+                # The small stream is not visible: let it end as unused.
+                continue
+            if status == "stopped" or LIVE_MANAGER.should_retry(live_key):
+                due.append((item, live_key))
+        LIVE_MANAGER.touch(tile_key)
+        # A low-resolution stream found while the wall is open was never started.
+        found_later = tile_key != live_key and not LIVE_MANAGER.ever_started(tile_key)
+        if LIVE_MANAGER.claim_resume(tile_key) or found_later:
+            due.append((item, tile_key))
+    await _start_live_items_limited(due)
+
+
+def _reset_live_streams(camera_id: int) -> None:
+    """After an address or password changed, running streams still use the old one."""
+    channels = database.list_camera_channels(SETTINGS.database_path, camera_id)
+    for live_key in [f"camera-{camera_id}", *(f"channel-{channel['id']}" for channel in channels)]:
+        _SUBSTREAM_PAUSED_UNTIL.pop(live_key, None)
+        LIVE_MANAGER.reset(live_key)
+        LIVE_MANAGER.reset(live_key + SUBSTREAM_SUFFIX)
 
 
 def _live_item_payload(request: Request, item: dict[str, Any]) -> dict[str, Any]:
@@ -2021,29 +2155,51 @@ def _live_item_payload(request: Request, item: dict[str, Any]) -> dict[str, Any]
     # status()/message() but nothing ever called start() again. Retrying here,
     # rate-limited by LiveManager.should_retry's cooldown, means a stream that
     # can recover does so on its own within one cooldown window.
-    if has_stream and LIVE_MANAGER.should_retry(live_key):
-        _start_live_item(item)
-    live_status = LIVE_MANAGER.status(live_key) if has_stream else "missing"
-    message = LIVE_MANAGER.message(live_key)
-    if live_status == "running" and message.startswith("Starting live stream"):
-        message = ""
-    if not has_stream and not message:
-        message = "No stream is known for live view"
+    tile_key = _live_tile_key(item)
+    if tile_key != live_key and LIVE_MANAGER.status(tile_key) == "failed":
+        LOGGER.warning("Low-resolution stream %s failed, its tile uses the main stream for now", tile_key)
+        _SUBSTREAM_PAUSED_UNTIL[live_key] = _monotonic() + SUBSTREAM_RETRY_SECONDS
+        LIVE_MANAGER.reset(tile_key)
+        tile_key = live_key
+        _start_live_item(item, live_key)
+    if has_stream and tile_key == live_key and LIVE_MANAGER.should_retry(live_key):
+        _start_live_item(item, live_key)
     # These two URLs are returned in JSON API responses too, not only
     # rendered into a template - the ingress middleware only rewrites
     # response headers (Location/Set-Cookie), so a JSON body value needs the
     # prefix baked in here instead.
     prefix = request.state.ingress_prefix
+
+    def stream_fields(key: str) -> dict[str, Any]:
+        live_status = LIVE_MANAGER.status(key) if has_stream else "missing"
+        message = LIVE_MANAGER.message(key)
+        if live_status == "running" and message.startswith("Starting live stream"):
+            message = ""
+        if not has_stream and not message:
+            message = "No stream is known for live view"
+        return {
+            "stream_key": key,
+            "status": live_status,
+            "message": message,
+            "playlist_url": f"{prefix}/live/{key}/index.m3u8",
+            "webrtc_offer_url": f"{prefix}/live/{key}/webrtc/offer",
+        }
+
     return {
+        # The main stream, and in "tile" the one for a small picture. Both are the
+        # same for a camera without a low-resolution stream.
+        **stream_fields(live_key),
+        "tile": stream_fields(tile_key),
         "key": live_key,
         "name": item["name"],
         "subtitle": item["subtitle"],
         "kind": item["kind"],
-        "status": live_status,
-        "message": message,
-        "playlist_url": f"{prefix}/live/{live_key}/index.m3u8",
+        "preview_url": (
+            f"{prefix}/cameras/{item['camera_id']}/snapshot.jpg?cached=1"
+            if has_stream and item.get("camera_preview")
+            else None
+        ),
         "webrtc_available": has_stream and GO2RTC_MANAGER.status() == "running",
-        "webrtc_offer_url": f"{prefix}/live/{live_key}/webrtc/offer",
         "camera_id": item.get("camera_id"),
         "control_channel": item.get("control_channel", 0),
         "ptz_supported": bool(item.get("ptz_supported")),
@@ -2425,6 +2581,7 @@ def _notify_health_events(events: list[dict[str, Any]]) -> None:
 from .routers import (  # noqa: E402 - deliberately last, see comment above
     api_internal,
     api_v1,
+    api_v1_integrations,
     auth,
     automation as automation_router,
     birdseye,
@@ -2441,12 +2598,14 @@ from .routers import (  # noqa: E402 - deliberately last, see comment above
     recordings,
     retention,
     settings,
+    site_map,
     storage,
     users,
 )
 
 app.include_router(api_internal.router)
 app.include_router(api_v1.router)
+app.include_router(api_v1_integrations.router)
 app.include_router(auth.router)
 app.include_router(automation_router.router)
 app.include_router(birdseye.router)
@@ -2463,5 +2622,6 @@ app.include_router(plugins.router)
 app.include_router(recordings.router)
 app.include_router(retention.router)
 app.include_router(settings.router)
+app.include_router(site_map.router)
 app.include_router(storage.router)
 app.include_router(users.router)

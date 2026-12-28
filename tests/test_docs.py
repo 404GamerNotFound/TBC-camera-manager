@@ -23,6 +23,12 @@ EXPECTED_DOCUMENTS = {
     "operations.md",
     "plugin-sources.md",
     "release-notes-v0.12.0.md",
+    "release-notes-v0.13.0.md",
+    "release-notes-v0.13.1.md",
+    "release-notes-v0.13.2.md",
+    "release-notes-v0.13.3.md",
+    "release-notes-v0.13.4.md",
+    "release-notes-v0.14.0.md",
     "user-guide.md",
 }
 

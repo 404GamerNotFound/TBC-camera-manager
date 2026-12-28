@@ -7,12 +7,13 @@ despite looking circular.
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import Query, Request, status
+from fastapi import Form, Query, Request, status
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 
 from .. import audit, database
@@ -22,10 +23,12 @@ from ..camera_modules import (
 )
 from ..camera_modules.registry import UnknownCameraModuleError
 from ..detection.clip_backend import get_clip_encoders, rank_by_similarity
+from ..clip_archive import stream_clips
 from ..recording import delete_recording_files, presigned_url, webdav_download
 from fastapi import APIRouter
 
 from ..main import (
+    LOCAL_AI_TRIGGER_DEFINITIONS,
     RECORDINGS_PAGE_SIZE,
     SETTINGS,
     _authorized_recording,
@@ -39,6 +42,7 @@ from ..main import (
     _require_camera_access,
     _require_login,
     _safe_header_filename,
+    _safe_internal_path,
     _set_flash,
     _t_en,
     _timeline_payload,
@@ -46,6 +50,9 @@ from ..main import (
 )
 
 router = APIRouter()
+LOGGER = logging.getLogger(__name__)
+# Well above one page of clips, but bounds the work a single request can trigger.
+MAX_BULK_CLIPS = 200
 
 # Brute-force cosine ranking is cheap at self-hosted recording volumes, but still needs a cap so
 # a huge archive can't blow up the response - ranked results are paginated the same way as the
@@ -174,6 +181,9 @@ async def recordings(
                 "sub_color": sub_color or "",
                 "smart_search": smart_search,
             },
+            "local_ai_keys": {definition.key for definition in LOCAL_AI_TRIGGER_DEFINITIONS},
+            "today": date.today().isoformat(),
+            "week_start": (date.today() - timedelta(days=6)).isoformat(),
             "total": total,
             "page": current_page,
             "total_pages": total_pages,
@@ -429,6 +439,76 @@ async def sd_card_media(
     }
     return StreamingResponse(download_stream.chunks(), media_type="video/mp4", headers=headers)
 
+def _delete_unlocked_clips(recording_ids: list[int]) -> tuple[list[int], int]:
+    """Returns the deleted ids and how many clips had to be left alone. One unreachable
+    storage target must not keep the remaining clips from being deleted."""
+    deleted: list[int] = []
+    skipped = 0
+    for recording_id in recording_ids:
+        recording = database.get_recording(SETTINGS.database_path, recording_id)
+        if recording is None:
+            continue
+        if recording.get("locked"):
+            skipped += 1
+            continue
+        try:
+            delete_recording_files(recording)
+        except Exception:
+            LOGGER.warning("Files of clip %s could not be deleted", recording_id, exc_info=True)
+            skipped += 1
+            continue
+        database.delete_recording_metadata(SETTINGS.database_path, recording_id)
+        deleted.append(recording_id)
+    return deleted, skipped
+
+
+@router.post("/recordings/bulk")
+async def recordings_bulk(
+    request: Request,
+    action: Literal["lock", "unlock", "delete"] = Form(...),
+    ids: list[int] = Form(..., max_length=MAX_BULK_CLIPS),
+    return_to: str = Form("/recordings"),
+):
+    guard = _require_admin(request)
+    if guard:
+        return guard
+    recording_ids = list(dict.fromkeys(ids))
+    skipped = 0
+    if action == "delete":
+        done, skipped = await asyncio.to_thread(_delete_unlocked_clips, recording_ids)
+    else:
+        done = [item for item in recording_ids if database.get_recording(SETTINGS.database_path, item)]
+        for recording_id in done:
+            database.set_recording_locked(SETTINGS.database_path, recording_id, action == "lock")
+    past_tense = {"lock": "locked", "unlock": "unlocked", "delete": "deleted"}[action]
+    for recording_id in done:
+        audit.log_event(request, SETTINGS.database_path, f"recording.{past_tense}", target_type="recording", target_id=recording_id)
+    if skipped:
+        _set_flash(request, "recording.clips_deleted_partly", {"count": len(done), "skipped": skipped}, "warning")
+    elif action == "delete" and len(done) == 1:
+        _set_flash(request, "recording.clip_deleted")
+    else:
+        _set_flash(request, f"recording.clips_{past_tense}", {"count": len(done)})
+    # Back to the same page and filters, so a longer clean-up can simply go on.
+    return _redirect(_safe_internal_path(return_to, "/recordings"))
+
+
+@router.get("/recordings/archive.zip")
+async def recordings_archive(request: Request, ids: list[int] = Query(..., max_length=MAX_BULK_CLIPS)):
+    guard = _require_login(request)
+    if guard:
+        return guard
+    clips = [clip for item in dict.fromkeys(ids) if (clip := _authorized_recording(request, item))]
+    if not clips:
+        return JSONResponse({"error": "not found"}, status_code=status.HTTP_404_NOT_FOUND)
+    filename = f"tbc-clips-{datetime.now():%Y%m%d-%H%M%S}.zip"
+    return StreamingResponse(
+        stream_clips(clips),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 def _webdav_stream_response(recording: dict[str, Any], *, snapshot: bool = False, disposition: str = "inline") -> StreamingResponse | None:
     """Proxies a WebDAV-backed recording/snapshot through the app - WebDAV has no
     presigned-URL concept to redirect the browser to (see recording.webdav_download)."""
@@ -461,10 +541,10 @@ async def recording_media(request: Request, recording_id: int):
             filename=recording.get("file_name") or "clip.mp4",
             content_disposition_type="inline",
         )
-    url = presigned_url(recording)
+    url = await asyncio.to_thread(presigned_url, recording)
     if url:
         return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
-    webdav_response = _webdav_stream_response(recording, disposition="inline")
+    webdav_response = await asyncio.to_thread(_webdav_stream_response, recording, disposition="inline")
     if webdav_response:
         return webdav_response
     return JSONResponse({"error": "media not available"}, status_code=status.HTTP_404_NOT_FOUND)
@@ -477,10 +557,10 @@ async def recording_snapshot(request: Request, recording_id: int):
     snapshot_path = recording.get("snapshot_path")
     if snapshot_path and Path(snapshot_path).exists():
         return FileResponse(snapshot_path, media_type="image/jpeg")
-    url = presigned_url(recording, snapshot=True)
+    url = await asyncio.to_thread(presigned_url, recording, snapshot=True)
     if url:
         return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
-    webdav_response = _webdav_stream_response(recording, snapshot=True, disposition="inline")
+    webdav_response = await asyncio.to_thread(_webdav_stream_response, recording, snapshot=True, disposition="inline")
     if webdav_response:
         return webdav_response
     return JSONResponse({"error": "snapshot not available"}, status_code=status.HTTP_404_NOT_FOUND)
@@ -493,10 +573,10 @@ async def recording_download(request: Request, recording_id: int):
     local_path = recording.get("local_path")
     if local_path and Path(local_path).exists():
         return FileResponse(local_path, media_type="application/octet-stream", filename=recording.get("file_name") or "clip.mp4")
-    url = presigned_url(recording)
+    url = await asyncio.to_thread(presigned_url, recording)
     if url:
         return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
-    webdav_response = _webdav_stream_response(recording, disposition="attachment")
+    webdav_response = await asyncio.to_thread(_webdav_stream_response, recording, disposition="attachment")
     if webdav_response:
         return webdav_response
     return JSONResponse({"error": "download not available"}, status_code=status.HTTP_404_NOT_FOUND)
@@ -511,7 +591,7 @@ async def recording_delete(request: Request, recording_id: int):
         if recording.get("locked"):
             _set_flash(request, "recording.locked_cannot_delete", None, "error")
             return _redirect("/recordings")
-        delete_recording_files(recording)
+        await asyncio.to_thread(delete_recording_files, recording)
         database.delete_recording_metadata(SETTINGS.database_path, recording_id)
         audit.log_event(request, SETTINGS.database_path, "recording.deleted", target_type="recording", target_id=recording_id)
         _set_flash(request, "recording.clip_deleted")

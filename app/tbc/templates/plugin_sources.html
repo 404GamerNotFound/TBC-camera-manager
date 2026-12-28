@@ -137,7 +137,7 @@
             {% else %}
             <a class="secondary-button" href="{{ ingress_prefix }}/design" data-i18n="plugin_source.manage_designs">Manage designs</a>
             {% endif %}
-            <form method="post" action="{{ ingress_prefix }}/plugin-sources/{{ source.id }}/delete">
+            <form method="post" action="{{ ingress_prefix }}/plugin-sources/{{ source.id }}/delete" data-confirm-item="{{ source.label }}">
               <button class="danger-button" type="submit" data-i18n="plugin_source.remove_source">Remove source</button>
             </form>
           </div>

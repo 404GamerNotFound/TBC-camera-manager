@@ -29,6 +29,9 @@ class CameraSnapshot:
     detections: list[dict[str, Any]] = field(default_factory=list)
     channels: list[dict[str, Any]] = field(default_factory=list)
     metrics: dict[str, int | float] = field(default_factory=dict)
+    # Optional lower-resolution stream for small live tiles. Channels may carry
+    # their own "substream_uri" next to "stream_uri".
+    substream_uri: str | None = None
 
 
 class ModuleFeatureUnsupported(RuntimeError):

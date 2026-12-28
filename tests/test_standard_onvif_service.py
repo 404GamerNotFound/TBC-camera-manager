@@ -61,7 +61,11 @@ class StandardOnvifServiceTests(unittest.IsolatedAsyncioTestCase):
             message="ONVIF connection successful",
             stream_uris=["rtsp://192.0.2.30:554/lens1", "rtsp://192.0.2.30:554/lens2"],
             stream_profiles=[
-                OnvifStreamProfile(uri="rtsp://192.0.2.30:554/lens1", source_token="lens-1"),
+                OnvifStreamProfile(
+                    uri="rtsp://192.0.2.30:554/lens1",
+                    source_token="lens-1",
+                    substream_uri="rtsp://192.0.2.30:554/lens1-sub",
+                ),
                 OnvifStreamProfile(uri="rtsp://192.0.2.30:554/lens2", source_token="lens-2"),
             ],
         )
@@ -73,6 +77,9 @@ class StandardOnvifServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot.channels[0]["channel_index"], 0)
         self.assertEqual(snapshot.channels[0]["name"], "Lens 1")
         self.assertEqual(snapshot.channels[0]["stream_uri"], "rtsp://camera:secret@192.0.2.30:554/lens1")
+        self.assertEqual(snapshot.channels[0]["substream_uri"], "rtsp://camera:secret@192.0.2.30:554/lens1-sub")
+        self.assertIsNone(snapshot.channels[1]["substream_uri"])
+        self.assertEqual(snapshot.substream_uri, "rtsp://camera:secret@192.0.2.30:554/lens1-sub")
         self.assertEqual(snapshot.channels[1]["channel_index"], 1)
         self.assertEqual(snapshot.channels[1]["name"], "Lens 2")
         # The plain stream_uri (used where only a single stream is shown)

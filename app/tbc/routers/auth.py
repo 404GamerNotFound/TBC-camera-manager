@@ -6,6 +6,8 @@ despite looking circular.
 """
 from __future__ import annotations
 
+import asyncio
+
 from pathlib import Path
 
 from fastapi import Form, Request, status
@@ -73,8 +75,8 @@ async def webmanifest(request: Request):
             "scope": f"{prefix}/",
             "display": "standalone",
             "orientation": "any",
-            "background_color": "#f6f7f4",
-            "theme_color": "#11615c",
+            "background_color": "#f5f6f8",
+            "theme_color": "#1668e3",
             "icons": [
                 {"src": f"{prefix}/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
                 {"src": f"{prefix}/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
@@ -128,7 +130,7 @@ async def login(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             headers={"Retry-After": str(retry_seconds)},
         )
-    user = database.authenticate_user(SETTINGS.database_path, username.strip(), password)
+    user = await asyncio.to_thread(database.authenticate_user, SETTINGS.database_path, username.strip(), password)
     if user is None:
         _register_login_failure(username)
         audit.log_event(request, SETTINGS.database_path, "auth.login_failed", username_override=username.strip())
@@ -236,7 +238,12 @@ async def onboarding(request: Request):
     # once from the env var at startup and never updated in-process) - otherwise
     # this step would still read "open" right after the form below fixes it.
     still_default = (
-        database.authenticate_user(SETTINGS.database_path, str(request.session.get("username")), DEFAULT_ADMIN_PASSWORD)
+        await asyncio.to_thread(
+            database.authenticate_user,
+            SETTINGS.database_path,
+            str(request.session.get("username")),
+            DEFAULT_ADMIN_PASSWORD,
+        )
         is not None
     )
     return templates.TemplateResponse(

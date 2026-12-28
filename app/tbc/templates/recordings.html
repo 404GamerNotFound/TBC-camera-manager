@@ -8,7 +8,30 @@
   </div>
 </section>
 
-<form class="filter-bar" method="get" action="{{ ingress_prefix }}/recordings">
+{# Query string without page/dates: the quick date filters keep everything else. #}
+{% set base_parts = [] %}
+{% if filters.camera_id %}{% set _ = base_parts.append('camera_id=' ~ filters.camera_id) %}{% endif %}
+{% if filters.detection_key %}{% set _ = base_parts.append('detection_key=' ~ (filters.detection_key | urlencode)) %}{% endif %}
+{% if filters.sub_label %}{% set _ = base_parts.append('sub_label=' ~ (filters.sub_label | urlencode)) %}{% endif %}
+{% if filters.sub_color %}{% set _ = base_parts.append('sub_color=' ~ (filters.sub_color | urlencode)) %}{% endif %}
+{% if filters.search %}{% set _ = base_parts.append('search=' ~ (filters.search | urlencode)) %}{% endif %}
+{% if filters.smart_search %}{% set _ = base_parts.append('smart_search=1') %}{% endif %}
+{% set qs_parts = base_parts[:] %}
+{% if filters.date_from %}{% set _ = qs_parts.append('date_from=' ~ (filters.date_from | urlencode)) %}{% endif %}
+{% if filters.date_to %}{% set _ = qs_parts.append('date_to=' ~ (filters.date_to | urlencode)) %}{% endif %}
+{% set is_today = filters.date_from == today and filters.date_to == today %}
+{% set is_week = filters.date_from == week_start and filters.date_to == today %}
+<div class="quick-filters">
+  <a class="quick-filter" href="{{ ingress_prefix }}/recordings?{{ base_parts | join('&') }}"{% if not filters.date_from and not filters.date_to %} aria-current="true"{% endif %} data-i18n="recordings.all">All</a>
+  <a class="quick-filter" href="{{ ingress_prefix }}/recordings?{{ (base_parts + ['date_from=' ~ today, 'date_to=' ~ today]) | join('&') }}"{% if is_today %} aria-current="true"{% endif %} data-i18n="recordings.today">Today</a>
+  <a class="quick-filter" href="{{ ingress_prefix }}/recordings?{{ (base_parts + ['date_from=' ~ week_start, 'date_to=' ~ today]) | join('&') }}"{% if is_week %} aria-current="true"{% endif %} data-i18n="heatmap.window_7d">Last 7 days</a>
+  <button class="quick-filter quick-filter-toggle" type="button" aria-expanded="false" aria-controls="clip-filters" data-filter-toggle><span data-i18n="recordings.filter">Filter</span></button>
+  {% if qs_parts %}
+  <a class="quick-filter" href="{{ ingress_prefix }}/recordings"><span aria-hidden="true">✕&nbsp;</span><span data-i18n="recordings.reset_filters">Reset filters</span></a>
+  {% endif %}
+</div>
+
+<form class="filter-bar" id="clip-filters" data-filter-panel method="get" action="{{ ingress_prefix }}/recordings">
   <label>
     <span data-i18n="camera_new_choice.camera">Camera</span>
     <select name="camera_id">
@@ -23,7 +46,7 @@
     <select name="detection_key">
       <option value="" data-i18n="recordings.all">All</option>
       {% for key in event_keys %}
-      <option value="{{ key }}" {% if filters.detection_key == key %}selected{% endif %}>{{ key }}</option>
+      <option value="{{ key }}" {% if filters.detection_key == key %}selected{% endif %}{% if key == 'continuous' %} data-i18n="timeline.continuous"{% elif key in local_ai_keys %} data-i18n="detection.trigger_{{ key }}"{% endif %}>{{ key.replace('_', ' ') | capitalize }}</option>
       {% endfor %}
     </select>
   </label>
@@ -70,9 +93,12 @@
 
 {% if recordings %}
 <p class="hint-text" data-i18n="recordings.count_page" data-i18n-params='{{ {"total": total, "page": page, "total_pages": total_pages} | tojson }}'>{{ total }} clips found · page {{ page }} of {{ total_pages }}</p>
-<section class="clip-grid">
+<section class="clip-grid" data-clip-grid>
   {% for clip in recordings %}
   <article class="clip-card">
+    <label class="clip-select">
+      <input type="checkbox" name="ids" value="{{ clip.id }}" form="clip-bulk" aria-label="Select clip" data-i18n-aria-label="recordings.select_clip" autocomplete="off" data-clip-select>
+    </label>
     {% if clip.status == 'ready' %}
     <video
       class="clip-media-video"
@@ -97,7 +123,9 @@
           <p class="clip-attributes" data-i18n="recordings.similarity" data-i18n-params='{{ {"score": (clip.similarity * 100) | round | int} | tojson }}'>Match: {{ (clip.similarity * 100) | round | int }}%</p>
           {% endif %}
         </div>
-        <span class="status-pill status-{{ 'active' if clip.status == 'ready' else 'warning' }}">{{ clip.status }}</span>
+        {% if clip.status != 'ready' %}
+        <span class="status-pill status-warning"{% if clip.status == 'failed' %} data-i18n="status.failed"{% endif %}>{{ clip.status }}</span>
+        {% endif %}
         {% if clip.locked %}
         <span class="status-pill status-warning" data-i18n="recording.locked_badge" title="Locked" data-i18n-title="recording.locked_badge">🔒</span>
         {% endif %}
@@ -118,8 +146,8 @@
           <form method="post" action="{{ ingress_prefix }}/recordings/{{ clip.id }}/lock">
             <button class="secondary-button" type="submit" data-i18n="recording.lock">Lock</button>
           </form>
-          <form method="post" action="{{ ingress_prefix }}/recordings/{{ clip.id }}/delete">
-            <button class="danger-button" type="submit" data-i18n="common.delete">Delete</button>
+          <form method="post" action="{{ ingress_prefix }}/recordings/{{ clip.id }}/delete" data-confirm-item="{{ clip.event_label }} · {{ clip.camera_name }}">
+            <button class="icon-button danger-icon-button" type="submit" title="Delete" data-i18n-title="common.delete" aria-label="Delete" data-i18n-aria-label="common.delete"><span aria-hidden="true">🗑</span></button>
           </form>
           {% endif %}
           {% endif %}
@@ -129,15 +157,20 @@
   </article>
   {% endfor %}
 </section>
-{% set qs_parts = [] %}
-{% if filters.camera_id %}{% set _ = qs_parts.append('camera_id=' ~ filters.camera_id) %}{% endif %}
-{% if filters.detection_key %}{% set _ = qs_parts.append('detection_key=' ~ (filters.detection_key | urlencode)) %}{% endif %}
-{% if filters.date_from %}{% set _ = qs_parts.append('date_from=' ~ filters.date_from) %}{% endif %}
-{% if filters.date_to %}{% set _ = qs_parts.append('date_to=' ~ filters.date_to) %}{% endif %}
-{% if filters.sub_label %}{% set _ = qs_parts.append('sub_label=' ~ (filters.sub_label | urlencode)) %}{% endif %}
-{% if filters.sub_color %}{% set _ = qs_parts.append('sub_color=' ~ (filters.sub_color | urlencode)) %}{% endif %}
-{% if filters.search %}{% set _ = qs_parts.append('search=' ~ (filters.search | urlencode)) %}{% endif %}
-{% if filters.smart_search %}{% set _ = qs_parts.append('smart_search=1') %}{% endif %}
+<form class="bulk-bar" id="clip-bulk" method="post" action="{{ ingress_prefix }}/recordings/bulk" data-archive-url="{{ ingress_prefix }}/recordings/archive.zip" aria-label="Actions for selected clips" data-i18n-aria-label="recordings.bulk_actions" hidden>
+  <input type="hidden" name="return_to" value="/recordings?{{ (qs_parts + ['page=' ~ page]) | join('&') }}">
+  <strong role="status" data-bulk-count></strong>
+  <button class="text-button" type="button" data-bulk-all data-i18n="recordings.select_page">Select all on this page</button>
+  <button class="text-button" type="button" data-bulk-clear data-i18n="recordings.clear_selection">Clear selection</button>
+  <div class="button-row">
+    <button class="secondary-button" type="button" data-bulk-download data-i18n="common.download">Download</button>
+    {% if role == 'admin' %}
+    <button class="secondary-button" type="submit" name="action" value="lock" data-i18n="recording.lock">Lock</button>
+    <button class="secondary-button" type="submit" name="action" value="unlock" data-i18n="recording.unlock">Unlock</button>
+    <button class="danger-button" type="submit" name="action" value="delete" data-i18n="common.delete">Delete</button>
+    {% endif %}
+  </div>
+</form>
 <div class="button-row timeline-day-nav">
   <a class="secondary-button{% if page <= 1 %} is-disabled{% endif %}" href="{{ ingress_prefix }}/recordings?{{ (qs_parts + ['page=' ~ (page - 1)]) | join('&') }}" data-i18n="recordings.previous_page">‹ Previous page</a>
   <span data-i18n="recordings.page_indicator" data-i18n-params='{{ {"page": page, "total_pages": total_pages} | tojson }}'>Page {{ page }} / {{ total_pages }}</span>
