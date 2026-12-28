@@ -1,6 +1,6 @@
 fastapi==0.168.4
 uvicorn[standard]==0.58.0
-starlette>=1.6.0,<1.7.0
+starlette>=1.11.2,<1.12.0
 # Stay on 1.x: 2.0 removed mcp.server.fastmcp, which app/tbc/mcp_server.py uses, so
 # the app would not start at all.
 mcp>=1.30.0,<2
